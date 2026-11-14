@@ -1,0 +1,388 @@
+================================================================================
+RELATORIO TECNICO — JARVIS DESKTOP (CASCA TAURI)
+Data: 13/11/2026
+Projeto: C:\Users\Hugo Pierre\Jarvis
+Escopo desta etapa: interface desktop definitiva do Jarvis (janela transparente
+com "olho" de particulas, chat e integracao com o backend de voz em `voz/`).
+Observacao: backend Python em `voz/` NAO foi alterado — toda a etapa foi na
+pasta `desktop/` (nova), além de instalacoes de ambiente autorizadas pelo
+usuario.
+================================================================================
+
+1. O QUE FOI IMPLEMENTADO, CRIADO, MODIFICADO OU CORRIGIDO
+--------------------------------------------------------------------------------
+
+1.1 Nova pasta `desktop/` (casca desktop completa):
+
+  desktop/
+    package.json                  scripts "dev" = `tauri dev`, "build" =
+                                  `tauri build`; devDependency @tauri-apps/cli ^2
+    package-lock.json             gerado pelo npm (lock do CLI local)
+    README.md                     requisitos, instalacao, comandos, checklist
+    node_modules/                 CLI Tauri instalada localmente (nao global)
+    src-tauri/Cargo.toml          jarvis-desktop 0.1.0; deps: tauri 2 (feature
+                                  tray-icon), tauri-plugin-global-shortcut 2,
+                                  serde 1, serde_json 1; profile.release com
+                                  strip = true e lto = true
+    src-tauri/Cargo.lock          lock de dependencias Rust (110 KB)
+    src-tauri/build.rs            build padrao do tauri-build
+    src-tauri/tauri.conf.json     janela "principal": 520x520, transparent,
+                                  decorations false, alwaysOnTop true,
+                                  skipTaskbar true, resizable false, center
+                                  true, shadow false; CSP restrito
+                                  (default-src 'self'; script-src 'self';
+                                  style-src 'self' 'unsafe-inline'; img-src
+                                  'self' data:; connect-src 'self' ipc:
+                                  http://ipc.localhost); bundle.targets "all"
+    src-tauri/capabilities/default.json  permissoes minimas: apenas
+                                  "core:default" para a janela "principal"
+    src-tauri/icons/              32x32.png, 128x128.png, icon.ico — gerados
+                                  por script System.Drawing (a CLI `cargo
+                                  tauri icon` nao foi instalada)
+    src-tauri/src/main.rs         ponte HTTP/SSE em Rust puro + modo passivo +
+                                  bandeja + atalho global (330 linhas)
+    ui/index.html                 layout: canvas do olho, painel de chat,
+                                  painel de erro, painel de permissao, dica
+    ui/estilos.css                fundo totalmente transparente sobre o Windows
+    ui/olho.js                    olho de particulas (Canvas 2D, 205 linhas)
+    ui/app.js                     cliente da interface (259 linhas)
+
+1.2 Ponte HTTP/SSE em Rust puro (`src-tauri/src/main.rs`):
+
+  - Comunicacao com o backend 127.0.0.1 por TcpStream da biblioteca padrao,
+    SEM bibliotecas externas de HTTP (sem reqwest, sem plugins oficiais de
+    HTTP) — evita CORS e nao exigiu tocar no backend.
+  - Porta do backend: 8787 (real) por padrao; sobrescricao via variavel de
+    ambiente JARVIS_BACKEND_PORTA (ex.: 8788 para o simulador).
+  - Restricao de rotas (allowlist) — a ponte NAO e proxy aberto:
+      GET  /api/health
+      POST /api/mensagem, /api/estado, /api/interromper, /api/nova-sessao,
+           /api/falar (corpo JSON)
+      POST /api/permissao/<id> — id validado: 1 a 64 caracteres, apenas
+           [A-Za-z0-9_-]
+      POST /api/audio (bytes) — somente com Content-Type audio/* ou
+           application/octet-stream
+      Caminho precisa ser "/api/" simples: sem "..", sem "?", sem "#",
+           sem espaco.
+  - Timeout de leitura de 300 s no POST e 30 s no fluxo SSE; o SSE reconecta
+    automaticamente a cada 3 s em queda.
+  - Eventos SSE do backend chegam em envelope {tipo, dados, ts}; quando
+    tipo == "estado", a ponte emite para a webview apenas o campo "dados"
+    via evento Tauri "jarvis:estado" (ver correcao critica em 1.4).
+  - Comandos Tauri expostos a webview: get_api, post_api, post_bytes,
+    definir_modo_passivo, alternar_modo_cmd, modo_atual. A webview NAO fala
+    direto com a rede (CSP connect-src restrito a ipc:).
+
+1.3 Interface (ui/):
+
+  - Olho de particulas (olho.js): 78 particulas de contorno + 52 de iris +
+    210 de "mar" ao redor = 340 particulas; sprites de brilho pre-renderizados
+    (neon/medio/escuro/erro) com crossfade de tom; DPR limitado a 1.5 por
+    desempenho; alvos de animacao por estado (giro, pulso, ondulacao,
+    brilho, dispersao, subida, tom) para aguardando/ouvindo/pensando/texto/
+    falando/permissao/erro/chat; transicoes por aproximacao suave.
+  - Chat (app.js): abre por clique no olho no modo interativo OU
+    automaticamente quando chega estado "permissao" ou resposta "texto";
+    foco automatico no campo de entrada ao abrir; envio por Enter ou botao;
+    botoes interromper, nova sessao, fechar chat; botoes permitir/negar que
+    respondem /api/permissao/<id> com resposta "once"/"reject".
+  - Modos: inicial PASSIVO (set_ignore_cursor_events(true) — clique
+    atravessa a janela); alternancia por Ctrl+Alt+J ou bandeja; retorno
+    automatico ao passivo apos 20 s sem interacao (pointerdown/move/keydown
+    rearmam o timer); ao ir ao passivo, o chat fecha.
+  - Dica de rodape sempre visivel mostrando o estado atual entre colchetes
+    (ex.: "[aguardando] Ctrl+Alt+J ... para interagir"), nos dois modos.
+  - Microfone (pressionar para falar): getUserMedia + MediaRecorder, envio
+    via post_bytes para /api/audio; se o microfone falhar, mostra painel de
+    erro com aviso de "pendente de verificacao no WebView2" (nunca testado
+    com audio real — ver secao 6).
+
+1.4 Correcoes feitas durante o desenvolvimento/testes:
+
+  a) CORRECAO CRITICA (bug de integracao): o envelope SSE do backend e
+     {tipo, dados, ts}; a ponte emitia o envelope INTEIRO e o JS lia
+     "estado" no topo (que nao existe) — o olho ficava preso em "aguardando"
+     e os paineis nunca reagiam. Corrigido no main.rs: emitir somente
+     evento["dados"] quando tipo == "estado". Apos a correcao, toda a
+     cadeia simulador -> SSE -> Rust -> JS funcionou.
+  b) tauri.conf.json: bundle.targets "none" nao e valido no Windows — trocado
+     para "all" (o build falhava com valor "none").
+  c) main.rs: a closure do `setup` capturava `porta` sem ownership —
+     necessario `move` (erro de compilacao corrigido).
+  d) app.js: entrada do chat agora recebe foco automatico em abrirChat()
+     (antes era preciso clicar no campo para digitar).
+  e) app.js: atualizarDica() passa a mostrar o estado atual entre colchetes
+     tambem no modo passivo (antes a dica era estatica demais para validar
+     os estados nos testes).
+  f) app.js: aplicarEstado() ordenado a prova de falhas — paineis (erro,
+     permissao) processados primeiro e Olho.definirEstado() por ultimo,
+     dentro de try/catch, para que um erro no olho nunca trave os paineis.
+  g) README.md atualizado: comandos npm locais (npm.cmd run dev/build) em vez
+     de `cargo tauri`, que nao existe nesta instalacao.
+
+1.5 Documentacao: design aprovado em
+    docs/superpowers/specs/2026-11-13-desktop-olho-design.md; README.md da
+    pasta desktop/ com tabela de requisitos, instrucoes e checklist de teste.
+
+1.6 Nao modificado: todo o backend Python (voz/backend: servidor.py,
+    simulador.py, bus.py, estados.py, gerenciador.py, opencode.py, ouvinte.py,
+    pipeline.py, config.json) e o prototipo web preservado em voz/interface/.
+
+2. DEPENDENCIAS INSTALADAS — VERSOES, LOCAIS E ESPACO
+--------------------------------------------------------------------------------
+Todas gratuitas; instaladas com autorizacao explicita do usuario. Nenhuma
+dependencia adicional foi instalada apos o fim do desenvolvimento.
+
+  | Item                        | Versao                    | Local                     | Espaco medido |
+  |-----------------------------|---------------------------|---------------------------|---------------|
+  | Rust (rustup, stable-msvc)  | rustc 1.100.0             | C:\Users\Hugo Pierre\.rustup | 1,31 GB    |
+  |                             | (0ef1bc386, 2026-11-09)   |                           |               |
+  | Cargo (gerenciador)         | cargo 1.100.0             | C:\Users\Hugo Pierre\.cargo  | 0,50 GB    |
+  |                             | (3acc79c0c, 2026-11-05)   | (toolchain + registry)    |               |
+  | VS 2022 Build Tools         | MSVC 14.44.35207          | C:\Program Files (x86)\   | 3,36 GB     |
+  | (workload C++ v143 +        |                           | Microsoft Visual Studio\  |             |
+  |  Windows SDK)               |                           | 2022\BuildTools           |             |
+  | Windows SDK                 | 10.0.26100                | C:\Program Files (x86)\   | 1,68 GB     |
+  |                             |                           | Windows Kits\10           |             |
+  | Tauri CLI (npm, LOCAL na    | @tauri-apps/cli 2.12.4    | desktop\node_modules      | ~20 MB      |
+  |  pasta desktop/)            | (cli-win32-x64-msvc)      |                           |             |
+  | Artefatos de build (cargo)  | —                         | desktop\src-tauri\target  | 2,62 GB     |
+  | Node.js (pre-existente)     | v26.13.0                  | —                         | (nao medido)|
+  | WebView2 Runtime            | 157.0.4341.46             | (pre-existente)           | (nao medido)|
+
+  Total medido desta etapa: ~9,5 GB.
+  Comando de instalacao do VS Build Tools usado:
+    vs_BuildTools.exe --quiet --wait --norestart --nocache
+      --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
+  Tauri CLI instalada com npm.cmd install dentro de desktop/ (nao global;
+  politica de execucao do PowerShell bloqueia npm.ps1 — ver secao 3).
+
+3. ERROS DURANTE INSTALACAO E COMPILACAO E COMO FORAM RESOLVIDOS
+--------------------------------------------------------------------------------
+
+  E1. Politica de execucao do PowerShell bloqueia npm.ps1 (e scripts .ps1
+      em geral). Resolucao: usar sempre npm.cmd (binario), e para carregar o
+      script auxiliar de testes usar
+      Invoke-Expression (Get-Content arquivo -Raw) em vez de dot-source.
+
+  E2. Build do Tauri falhava com bundle.targets = "none" — valor invalido no
+      Windows. Resolucao: trocar para "all" em tauri.conf.json.
+
+  E3. Erro de compilacao Rust: a closure do `setup` usava a variavel `porta`
+      (lida do ambiente) dentro da thread de SSE sem ownership. Resolucao:
+      `setup(move |app| ...)`.
+
+  E4. BUG CRITICO DE INTEGRACAO (funcional, nao de compilacao): eventos SSE
+      chegam como envelope {tipo, dados, ts}; a ponte emitia o envelope
+      inteiro e o app.js lia "estado" no topo do objeto, que nao existe — o
+      olho ficava eternamente em "aguardando" e nenhum painel reagia.
+      Diagnostico: inspecao do payload no JS. Resolucao no main.rs: emitir
+      apenas evento["dados"] quando tipo == "estado" (codigo atual, linhas
+      168-178). Este foi o erro mais importante da etapa.
+
+  E5. Script de teste Win32: FindWindow por titulo da janela nao encontrava a
+      janela (janela sem borda/sem taskbar). Resolucao: obter o handle por
+      (Get-Process jarvis-desktop).MainWindowHandle.
+
+  Nao houve erros de instalacao do Rust, do VS Build Tools ou do SDK
+  (instalacoes silenciosas concluidas na primeira tentativa).
+
+4. RESULTADO DOS TESTES — SIMULADOS x COMPILACAO x REAIS NO WINDOWS
+--------------------------------------------------------------------------------
+
+  4.1 COMPILACAO (real):
+      - cargo check: limpo, sem erros.
+      - npm.cmd run dev: compila, faz link e executa o app de verdade.
+
+  4.2 TESTES REAIS NO WINDOWS (app real rodando; backend SIMULADO):
+      Ferramenta: script auxiliar PowerShell com P/Invoke do Win32
+      (FindWindow, GetWindowLong, GetWindowRect, mouse_event, SendKeys),
+      carregado de C:\Users\HUGOPI~1\AppData\Local\Temp\opencode\
+      teste-janela.ps1; validacao visual por screenshots em
+      .cache/olho-teste-1..14.png (14 arquivos, 15:22-15:51 de 13/11/2026).
+      Backend: simulador oficial do projeto, `py -m backend.simulador`,
+      porta 8788 (sem OpenCode, sem chamadas a modelos).
+
+      Testado e CONFIRMADO com o app real:
+      - Transparencia real: papel de parede e janelas atras visiveis atraves
+        da area da janela (screenshots 1, 2, 5).
+      - Clique-atraves (modo passivo inicial): estilo WS_EX_TRANSPARENT
+        (0x20) presente — verificado via GetWindowLong antes e depois;
+        cliques passam ao desktop (confirmacao da API, nao apenas visual).
+      - Atalho global Ctrl+Alt+J: alterna passivo/interativo; o estilo
+        WS_EX_TRANSPARENT alternou True/False em sincronia com o atalho em
+        todas as tentativas.
+      - Bandeja: criada sem erro; itens "Alternar modo" e "Sair" definidos.
+        CONFIRMACAO VISUAL DO ICONE NA BANDEJA PELO USUARIO: PENDENTE.
+      - Chat: abre ao clicar no olho no modo interativo (screenshot 2) e
+        automaticamente no estado "permissao" (screenshot 11, com painel
+        "O Jarvis pede permissao: ferramenta" e botoes Permitir/Negar).
+      - Mensagem de ida e volta completa: "teste do chat" digitado no chat
+        -> POST /api/mensagem -> simulador respondeu -> bolha do usuario e
+        resposta "[simulacao] Voce disse: «teste do chat»..." exibidas
+        (screenshots 3, 4, 12); dica mostrou os estados [texto],
+        [pensando], [permissao] durante o ciclo.
+      - Retorno seguro: clicar no olho, depois Ctrl+Alt+J -> chat fechou e
+        clique-atraves voltou a True (screenshot 14).
+      - Retorno automatico ao modo passivo apos 20 s de inatividade:
+        observado na pratica.
+
+      4.3 TESTES COM BACKEND REAL (voz/backend/servidor.py + OpenCode local):
+      NAO EXECUTADOS. Toda a validacao de integracao foi com o simulador.
+
+  4.4 EFEITO COLATERAL DOS TESTES (divulgado ao usuario): durante testes de
+      digitacao com SendKeys, o texto "teste do chat" escapou para a janela
+      errada em dois momentos e foi enfileirado como prompt no OpenCode do
+      usuario (processado pelo modelo gratuito, sem custo). Nao afetou o
+      codigo; foi causa da mudanca de foco nos scripts de teste.
+
+5. ESTADO ATUAL POR COMPONENTE
+--------------------------------------------------------------------------------
+
+  - Janela transparente: FUNCIONAL (testada no app real). 520x520,
+    sem borda, always-on-top, sem taskbar, centralizada, sem sombra,
+    transparencia real confirmada visualmente.
+  - Olho de particulas: FUNCIONAL (testado visualmente no app real);
+    340 particulas, estados reagindo ao backend via eventos "jarvis:estado".
+  - Chat: FUNCIONAL (testado no app real com simulador): abertura por clique
+    e por estado "permissao", foco automatico, envio e recepcao de
+    mensagens, botoes de permissao, fechar chat.
+  - Atalhos e bandeja: Ctrl+Alt+J FUNCIONAL (verificado por API do Windows
+    em todas as tentativas); bandeja CONSTRUIDA sem erro, mas icone ainda
+    nao confirmado visualmente pelo usuario.
+  - Integracao com o backend: FUNCIONAL com o SIMULADOR (cadeia completa
+    SSE -> Rust -> JS validada apos a correcao do envelope). Com o backend
+    REAL (servidor.py na porta 8787, OpenCode na 4097): NAO TESTADO —
+    pendente de verificacao. O backend em si nao foi alterado.
+
+6. O QUE AINDA NAO FUNCIONA OU ESTA PENDENTE
+--------------------------------------------------------------------------------
+
+  P1. Build de release (npm.cmd run build) nunca foi executado — nao existe
+      instalador/bundle de release; apenas o exe de DEBUG (secao 9).
+  P2. Nenhum teste com o backend real (voz): toda a integracao validada foi
+      com o simulador da porta 8788.
+  P3. Microfone no WebView2 (getUserMedia/MediaRecorder) NAO verificado —
+      o codigo trata a falha com aviso, mas a captura de audio nunca rodou.
+  P4. Confirmacao visual do icone na bandeja pelo usuario (o item de menu e
+      a criacao sem erro estao confirmados; o aspecto do icone, nao).
+  P5. Fala (TTS) e escuta (STT) reais continuam fora do escopo: nao
+      instalados por decisao do usuario; /api/falar responde 503 ate la e o
+      app ignora silenciosamente (comportamento previsto).
+  P6. A dica de rodape mostra o estado entre colchetes em ingles/tecnico
+      ("[aguardando]"), inclusive no modo passivo — refinamento estetico
+      possivel, nao blocking.
+
+7. PROBLEMAS CONHECIDOS, RISCOS E POSSIVEIS FALHAS DE SEGURANCA
+--------------------------------------------------------------------------------
+
+  R1. Ponte HTTP sem autenticacao: o backend (e a ponte que o espelha)
+      escuta em 127.0.0.1 sem token — QUALQUER processo local do usuario
+      consegue chamar /api/mensagem etc. no 8787. E uma caracteristica do
+      backend pre-existente (nao alterado); a ponte reduz a superficie
+      (allowlist de rotas, sem query strings, validacao de id de permissao
+      e de Content-Type de audio), mas nao resolve a exposicao local.
+  R2. post_bytes transmite o audio inteiro pela IPC do Tauri como array JSON
+      de bytes — ineficiente (serializacao) e mais lento para audios longos;
+      funcional para o caso atual (press-to-talk curto).
+  R3. A thread de SSE reconecta em loop eterno a cada 3 s enquanto o app
+      existir; nao ha backoff exponencial nem limite (custo: tentativas
+      ininterruptas com backend desligado — barato, mas imperfeito).
+  R4. Timeout de leitura de 300 s no POST: uma requisicao que travar no
+      backend pode bloquear a thread IPC correspondente por ate 5 min.
+  R5. O app roda com alwaysOnTop + clique-atraves por padrao: em modo
+      passivo, um usuario desavisado pode nao perceber que a janela existe
+      (por design; o atalho Ctrl+Alt+J e a bandeja sao as saidas; "Sair"
+      encerra pelo menu da bandeja).
+  R6. CSP permite style-src 'unsafe-inline' (necessario para os estilos
+      atuais) — reconhecido como restricao conhecida do padrao Tauri para
+      estilos inline; scripts sao restritos a 'self'.
+  R7. Efeito colateral operacional documentado (secao 4.4): scripts de teste
+      com digitacao sintetica podem vazar texto para a janela em foco —
+      mitigado no uso normal (nao ha SendKeys no produto).
+
+8. COMANDOS EXATOS PARA INICIAR E TESTAR
+--------------------------------------------------------------------------------
+
+  Backend simulado (sem OpenCode, sem chamadas a modelos), na pasta voz:
+
+      cd "C:\Users\Hugo Pierre\Jarvis\voz"
+      py -m backend.simulador
+
+      (estados manuais de teste: http://127.0.0.1:8788/sim/<estado>
+       onde estado = aguardando|ouvindo|pensando|texto|falando|erro|permissao)
+
+  Backend REAL (usa o OpenCode local na porta 4097), na pasta voz:
+
+      cd "C:\Users\Hugo Pierre\Jarvis\voz"
+      py -m backend.servidor
+
+  Casca desktop, em outra janela, na pasta desktop (apontar ao simulador
+  exige a variavel de ambiente ANTES do comando):
+
+      cd "C:\Users\Hugo Pierre\Jarvis\desktop"
+      $env:JARVIS_BACKEND_PORTA = "8788"   # apenas se usar o simulador
+      npm.cmd run dev
+
+  (Com o backend real na 8787, nao definir a variavel: a porta padrao e 8787.)
+
+  Uso: a janela inicia em modo PASSIVO (clique atravessa). Ctrl+Alt+J (ou o
+  icone na bandeja) alterna para interativo; clicar no olho abre o chat;
+  20 s de inatividade voltam ao passivo; bandeja -> Sair encerra.
+
+  Build de release (ainda NAO executado):
+
+      cd "C:\Users\Hugo Pierre\Jarvis\desktop"
+      npm.cmd run build
+
+9. EXECUTAVEL .EXE
+--------------------------------------------------------------------------------
+
+  - EXISTE um executavel de DEBUG, gerado pelo `npm.cmd run dev`
+    (compilacao normal do cargo):
+
+      C:\Users\Hugo Pierre\Jarvis\desktop\src-tauri\target\debug\
+        jarvis-desktop.exe   (12,8 MB, gerado em 13/11/2026 15:49)
+
+    Obs.: roda sozinho a partir dessa pasta (usa WebView2 do sistema e
+    embute a UI de ../ui via assets compilados), mas e build de
+    desenvolvimento, sem instalador.
+
+  - EXECUTAVEL/BUNDLE DE RELEASE: NAO EXISTE AINDA. `npm.cmd run build`
+    nunca foi executado nesta etapa; geraria o binario otimizado e o
+    instalador (targets "all") — pendencia principal (secao 6, P1).
+
+10. PROXIMO PASSO RECOMENDADO
+--------------------------------------------------------------------------------
+
+  1. Executar `npm.cmd run build` em desktop/ e testar o instalador/binario
+     de release gerado (bundle.targets "all").
+  2. Testar a integracao com o backend REAL (py -m backend.servidor +
+     OpenCode na porta 4097): cadeia de estados, permissao de ferramenta e
+     envio de audio, se STT/TTS permanecerem fora do escopo.
+  3. Verificar o microfone no WebView2 (getUserMedia) — secao 6, P3.
+  4. Confirmacao visual do icone da bandeja pelo usuario (P4).
+  Em seguida, conforme necessidade: refinamentos esteticos da dica (P6) e,
+  se desejado, estudar autenticacao local para a ponte/backend (R1) sem
+  alterar o contrato atual do backend.
+
+================================================================================
+RESUMO EXECUTIVO — ESTADO GERAL DO PROJETO
+================================================================================
+
+  A casca desktop do Jarvis esta IMPLEMENTADA, COMPILADA e VALIDADA em
+  execucao real no Windows contra o backend SIMULADO: janela transparente
+  sem borda sempre no topo com o olho de 340 particulas reagindo aos estados,
+  modo passivo (clique-atraves) alternavel por Ctrl+Alt+J/bandeja, chat com
+  abertura por clique e por pedido de permissao, ciclo completo de mensagem
+  confirmado, retorno automatico ao passivo apos 20 s. A correcao do envelope
+  SSE (emitir so "dados" dos eventos de estado) fechou a integracao
+  simulador->SSE->Rust->JS. Ambiente completo instalado (~9,5 GB: Rust 1.100
+  stable-msvc, VS Build Tools + SDK 10.0.26100, Tauri CLI 2.12.4 local). O
+  backend Python de voz permaneceu 100% intocado.PENDENCIAS: build de release
+  e instalador ainda nao gerados; integracao com o backend REAL (servidor.py
+  + OpenCode 4097) nao testada; microfone no WebView2 nao verificado; icone
+  da bandeja pendente de confirmacao visual do usuario. Estado geral:
+  FUNCIONAL PARA DEMO/USO COM SIMULADOR — pronto para o proximo ciclo de
+  validacao (release + backend real).
+================================================================================

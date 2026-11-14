@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis — Voz</title>
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body data-estado="aguardando">
+  <header>
+    <h1>Jarvis</h1>
+    <span id="pill" class="pill">aguardando</span>
+  </header>
+
+  <main>
+    <section id="chat" aria-live="polite"></section>
+
+    <section id="painel-erro" hidden>
+      <strong>Erro</strong> <span id="erro-texto"></span>
+    </section>
+
+    <section id="painel-permissao" hidden>
+      <p>O Jarvis pede permissão: <strong id="permissao-titulo"></strong></p>
+      <div class="linha">
+        <button id="btn-permitir" class="primario">Permitir</button>
+        <button id="btn-negar" class="perigoso">Negar</button>
+      </div>
+    </section>
+
+    <section id="controles">
+      <button id="btn-mic" title="Segure para falar">
+        <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">
+          <path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+        </svg>
+      </button>
+      <div id="entrada">
+        <input id="texto" type="text" placeholder="Fale pelo microfone ou digite aqui…" autocomplete="off">
+        <button id="btn-enviar" class="primario">Enviar</button>
+      </div>
+    </section>
+
+    <section id="extras" class="linha">
+      <button id="btn-interromper">Interromper</button>
+      <button id="btn-nova-sessao">Nova sessão</button>
+      <label id="volume">Volume <input id="vol" type="range" min="0" max="100" value="80"></label>
+    </section>
+  </main>
+
+  <audio id="tts" hidden></audio>
+  <script src="/app.js"></script>
+</body>
+</html>

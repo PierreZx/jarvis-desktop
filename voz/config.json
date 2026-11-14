@@ -1,0 +1,9 @@
+{
+  "porta_backend": 8787,
+  "porta_opencode": 4097,
+  "host": "127.0.0.1",
+  "modelo": {"providerID": "opencode", "modelID": "glm-5.3-flash-free"},
+  "agente": "jarvis",
+  "ffmpeg": "C:\\ffmpeg\\bin\\ffmpeg.exe",
+  "limite_upload_bytes": 26214400
+}

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Jarvis</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body data-estado="aguardando" data-modo="passivo">
+  <div id="alvo-olho" aria-hidden="true"></div>
+
+  <nav id="barra-controles" aria-label="Controles da janela Jarvis">
+    <button id="btn-arrastar" type="button" title="Arrastar janela" aria-label="Arrastar janela">⠿</button>
+    <select id="tamanho-janela" aria-label="Tamanho da janela" title="Tamanho">
+      <option value="compacto">Compacto · 300</option>
+      <option value="normal">Normal · 520</option>
+      <option value="grande">Grande · 800</option>
+    </select>
+    <select id="posicao-janela" aria-label="Posição da janela" title="Posição">
+      <option value="centro">Centro</option>
+      <option value="inferior_esquerdo">Inferior esquerdo</option>
+      <option value="inferior_direito">Inferior direito</option>
+      <option value="lateral_esquerda">Lateral esquerda</option>
+      <option value="lateral_direita">Lateral direita</option>
+      <option value="personalizada" disabled>Personalizada</option>
+    </select>
+    <button id="btn-ocultar" type="button" title="Ocultar Jarvis" aria-label="Ocultar Jarvis">×</button>
+  </nav>
+
+  <div id="painel-erro" hidden><strong>Erro</strong> <span id="erro-texto"></span></div>
+
+  <div id="painel-permissao" hidden>
+    <p>O Jarvis pede permissão: <strong id="permissao-titulo"></strong></p>
+    <div class="linha">
+      <button id="btn-permitir" class="primario">Permitir</button>
+      <button id="btn-negar" class="perigoso">Negar</button>
+    </div>
+  </div>
+
+  <section id="painel-chat" aria-label="Conversa com o Jarvis" hidden>
+    <aside id="barra-conversas" aria-label="Conversas salvas neste computador">
+      <header class="marca"><h1>JARVIS</h1><span>ESPAÇO DE CONVERSA</span></header>
+      <button id="btn-nova-sessao">Nova sessão</button>
+      <p class="rotulo">Neste computador</p>
+      <div id="lista-conversas"></div>
+      <div id="janela-chat" aria-label="Janela">
+        <p class="rotulo">Janela</p>
+        <label for="tamanho-janela-chat">Tamanho</label>
+        <select id="tamanho-janela-chat" aria-label="Tamanho da janela">
+          <option value="compacto">Compacto · 300</option><option value="normal">Normal · 520</option><option value="grande">Grande · 800</option>
+        </select>
+        <label for="posicao-janela-chat">Posição</label>
+        <select id="posicao-janela-chat" aria-label="Posição da janela">
+          <option value="centro">Centro</option><option value="inferior_esquerdo">Inferior esquerdo</option><option value="inferior_direito">Inferior direito</option>
+          <option value="lateral_esquerda">Lateral esquerda</option><option value="lateral_direita">Lateral direita</option><option value="personalizada" disabled>Personalizada</option>
+        </select>
+      </div>
+      <footer><p id="aviso-historico">Histórico local. Abrir uma conversa não restaura o contexto do servidor.</p>
+        <button id="btn-fechar-chat">≡ &nbsp; Voltar ao olho</button></footer>
+    </aside>
+    <div id="area-conversa">
+      <header id="cabecalho-chat">
+        <div><h2 id="titulo-conversa">Nova conversa</h2><span id="estado-chat" role="status">aguardando</span></div>
+        <div class="acoes-cabecalho">
+          <div class="linha"><button id="btn-interromper">Interromper</button><button id="btn-ocultar-chat">Ocultar</button></div>
+          <div id="controles-janela-chat" role="group" aria-label="Controles da janela">
+            <button id="btn-minimizar-chat" type="button" title="Minimizar para o olho" aria-label="Minimizar para o olho">−</button>
+            <button id="btn-maximizar-chat" type="button" title="Restaurar" aria-label="Restaurar">❐</button>
+            <button id="btn-encerrar-chat" type="button" title="Fechar chat e voltar ao passivo" aria-label="Fechar chat e voltar ao passivo">×</button>
+          </div>
+        </div>
+      </header>
+      <div id="chat" aria-live="polite" role="log"></div>
+      <footer id="rodape-composer">
+        <div id="chat-entrada">
+          <input id="texto" type="text" aria-label="Mensagem para o Jarvis" placeholder="Escreva para o Jarvis…" autocomplete="off">
+          <button id="btn-mic" title="Segure para falar">Falar</button>
+          <button id="btn-enviar" class="primario">Enviar</button>
+        </div>
+        <p class="nota-entrada">Enter para enviar · segure Falar para gravar</p>
+      </footer>
+    </div>
+  </section>
+
+  <div id="dica">Ctrl+Alt+J alterna interativo • Ctrl+Alt+Shift+J oculta tudo (emergência) • bandeja para sair</div>
+
+  <script src="app.js"></script>
+</body>
+</html>

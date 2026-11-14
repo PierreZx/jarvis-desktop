@@ -1,0 +1,38 @@
+# Dependências e artefatos de build
+node_modules/
+package-lock.json
+bun.lock
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# Backups locais
+_backup-*/
+desktop/_backup-*/
+desktop/**/_backup-*/
+
+# Segredos e ambiente local
+.env
+.env.*
+*.local
+
+# Cache, logs e temporários
+.cache/
+*.log
+*.tmp
+Thumbs.db
+desktop/ui/Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+
+# OpenCode
+.opencode/node_modules/
+.opencode/package.json
+.opencode/package-lock.json
+.opencode/bun.lock
+.opencode/.gitignore
+.opencode/lib/
+
+# Estado de sessão gerado em runtime
+sessoes/quadros/

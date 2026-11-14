@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões mínimas: a janela só conversa com os comandos locais do app (ponte Rust→backend em 127.0.0.1) e escuta eventos.",
+  "windows": ["principal", "onda"],
+  "permissions": [
+    "core:default"
+  ]
+}

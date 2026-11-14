@@ -1,0 +1,189 @@
+/* Jarvis — voz · tema escuro tecnológico (base da futura interface 3D) */
+:root {
+  --fundo: #0b0f14;
+  --superficie: #121822;
+  --borda: #1f2a3a;
+  --texto: #dfe7f1;
+  --suave: #7d8ea3;
+  --cian: #35d0ff;
+  --azul: #2f7dff;
+  --verde: #3ce88a;
+  --amarelo: #ffd24a;
+  --vermelho: #ff5d5d;
+  --roxo: #b07cff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--fundo);
+  color: var(--texto);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--borda);
+}
+
+h1 {
+  font-size: 18px;
+  letter-spacing: 4px;
+  text-transform: uppercase;
+  margin: 0;
+  color: var(--cian);
+}
+
+.pill {
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--borda);
+  color: var(--suave);
+  background: var(--superficie);
+}
+
+/* estados */
+body[data-estado="aguardando"] .pill { color: var(--suave); }
+body[data-estado="ouvindo"] .pill { color: var(--azul); border-color: var(--azul); animation: pulso 1.2s infinite; }
+body[data-estado="pensando"] .pill { color: var(--amarelo); border-color: var(--amarelo); }
+body[data-estado="texto"] .pill { color: var(--verde); border-color: var(--verde); }
+body[data-estado="falando"] .pill { color: var(--cian); border-color: var(--cian); animation: pulso 1s infinite; }
+body[data-estado="erro"] .pill { color: var(--vermelho); border-color: var(--vermelho); }
+body[data-estado="permissao"] .pill { color: var(--roxo); border-color: var(--roxo); }
+
+@keyframes pulso { 50% { opacity: .55; } }
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 20px;
+  gap: 14px;
+}
+
+#chat {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.msg {
+  padding: 10px 14px;
+  border-radius: 12px;
+  max-width: 85%;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.msg.usuario {
+  align-self: flex-end;
+  background: #16324f;
+  border: 1px solid #24507d;
+}
+
+.msg.jarvis {
+  align-self: flex-start;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+}
+
+#painel-erro {
+  background: #2a1215;
+  border: 1px solid var(--vermelho);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: #ffb3b3;
+}
+
+#painel-permissao {
+  background: #1d1430;
+  border: 1px solid var(--roxo);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+#controles {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#btn-mic {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid var(--borda);
+  background: var(--superficie);
+  color: var(--suave);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all .15s;
+}
+
+body[data-estado="ouvindo"] #btn-mic {
+  border-color: var(--azul);
+  color: var(--azul);
+  box-shadow: 0 0 18px rgba(47, 125, 255, .5);
+}
+
+#btn-mic:active { transform: scale(.96); }
+
+#entrada {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+}
+
+#entrada input {
+  flex: 1;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  color: var(--texto);
+  padding: 12px 14px;
+  font-size: 15px;
+  outline: none;
+}
+
+#entrada input:focus { border-color: var(--cian); }
+
+.linha { display: flex; gap: 8px; align-items: center; }
+
+button {
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  color: var(--texto);
+  border-radius: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+button:hover { border-color: var(--cian); }
+
+button.primario { border-color: var(--cian); color: var(--cian); }
+button.perigoso { border-color: var(--vermelho); color: var(--vermelho); }
+
+#extras {
+  justify-content: flex-start;
+  color: var(--suave);
+  font-size: 13px;
+}
+
+#volume { display: flex; gap: 8px; align-items: center; }
