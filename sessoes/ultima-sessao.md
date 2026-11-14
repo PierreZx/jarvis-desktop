@@ -1,7 +1,14 @@
 # Última sessão — resumo
 
-Data: 2026-11-14 · Jarvis Desktop — CORREÇÃO DO BLOQUEIO INVISÍVEL (prioridade máxima)
+Data: 2026-11-14 · Jarvis Desktop — bugfix concluído + PUBLICAÇÃO NO GITHUB + instaladores
 
+- PUBLICAÇÃO OK: repositório PRIVADO github.com/PierreZx/jarvis-desktop,
+  branch main, commit ed0770b (83 arquivos). Auth via gh CLI (winget,
+  navegador, conta PierreZx). .gitignore exclui node_modules, target,
+  _backup-*, .cache, .env, .opencode/node_modules, __pycache__. Auditoria
+  de segredos: limpa (voz/config.json só portas/ffmpeg).
+
+- Bugfix anterior (concluído e validado no smoke real):
 - Incidente: app congelou com janela transparente invisível interativa sobre o
   desktop. CAUSA RAIZ: chat fullscreen deixava a janela principal transparente,
   always-on-top e interativa; com o WebView2 congelado, o timer de inatividade
@@ -24,6 +31,12 @@ Data: 2026-11-14 · Jarvis Desktop — CORREÇÃO DO BLOQUEIO INVISÍVEL (priori
   indisponível tolerado.
 - Docs: desktop/docs/RECUPERACAO-EMERGENCIA.md (uso, curl de permissão para
   OpenCode, diagnóstico). Backup: desktop/_backup-bugfix-1411 (pré-correção).
+- Instaladores prontos e testados na raiz: INSTALAR-JARVIS.cmd (checa/instala
+  Git, Python, Node, Rust, BuildTools, WebView2, FFmpeg, gh via winget com
+  confirmacao, depois npm install + cargo build) e INICIAR-JARVIS.cmd (sobe
+  backend 8787 sem duplicar, abre jarvis-desktop.exe sem duplicar). Batch+
+  PowerShell num unico arquivo (polyglot <# : / #>), ASCII/CRLF, caminhos com
+  espacos tratados. Validados na maquina real.
 - PENDENTE validação pelo usuário no desktop real: cliques no Chrome após
   ocultar, Ctrl+Alt+J, toque duplo de emergência, bandeja > Sair, chat
   fullscreen visual. Instância final rodando como PID 8124.
