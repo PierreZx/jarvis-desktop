@@ -263,3 +263,11 @@ autorizado de upload, análise e exclusão, após conferir a cota.
 - [Cotas por projeto](https://aistudio.google.com/rate-limit)
 - [Files API](https://ai.google.dev/gemini-api/docs/files)
 - [Ferramentas locais no OpenCode V1](https://opencode.ai/docs/custom-tools/)
+
+## Instalar em um PC novo (automatico)
+
+- `INSTALAR-JARVIS.exe` (janela grafica) ou `INSTALAR-JARVIS.cmd` (console): rodar uma vez. O script `instalador\instalar.ps1` instala pelo winget o que faltar (Git, Python, Node.js, Rust, Build Tools C++, WebView2, FFmpeg, GitHub CLI), instala o OpenCode CLI, cria `voz\.venv` com `voz\requirements.txt`, roda `npm ci` em `.opencode` e `npm install` + `cargo build --release` em `desktop`, aponta o FFmpeg em `voz\config.json` e cria atalhos (Area de Trabalho + Iniciar com o Windows). Nao faz perguntas.
+- O `.exe` pede UAC uma vez e mostra o progresso (11 etapas, barra + log). Ele leva o `instalar.ps1` embutido: se o projeto nao estiver junto, baixa o repositorio (privado - antes, `gh auth login`).
+- Unico passo manual: entrar no OpenCode (`opencode auth login`) se `auth.json` nao existir. Log em `instalar.log` na raiz.
+- Midia pesada do Estudio de video (`video bruto`, exportacoes, `.mp4`/`.wav`/`.mp3`) fica so local (fora do git).
+

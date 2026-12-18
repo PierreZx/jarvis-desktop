@@ -1,4 +1,4 @@
-# instalar.ps1 - instalacao completa e automatica do Jarvis Desktop
+﻿# instalar.ps1 - instalacao completa e automatica do Jarvis Desktop
 # Chamado por INSTALAR-JARVIS.cmd (janela de console) ou por INSTALAR-JARVIS.exe (janela grafica).
 # Nao faz nenhuma pergunta: instala tudo que falta (winget silencioso) e compila o app.
 #
@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $Total = 11
 $script:Erros = @()
 $script:LogPath = $null
@@ -298,7 +299,6 @@ if (-not (Test-Path -LiteralPath $auth)) { $faltaLogin = $true }
 
 Log ''
 Log '------------------------------------------------------------'
-if ($fakeOk) { }
 if ((Test-Path -LiteralPath $exe)) { Log 'INSTALACAO CONCLUIDA.' } else { Log 'INSTALACAO TERMINOU COM PENDENCIAS (veja os avisos).' }
 Log ('Jarvis: ' + $raiz)
 if ($script:Erros.Count -gt 0) { Log ('Avisos: ' + $script:Erros.Count) }
