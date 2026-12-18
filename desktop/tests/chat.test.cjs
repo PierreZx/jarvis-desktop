@@ -6,13 +6,29 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 
+test("CSP permite o data URI de áudio sem liberar rede no WebView", () => {
+  const config = JSON.parse(readFileSync(join(__dirname, "../src-tauri/tauri.conf.json"), "utf8"));
+  const diretivas = new Map(config.app.security.csp.split(";").map((p) => {
+    const [nome, ...valores] = p.trim().split(/\s+/);
+    return [nome, valores];
+  }));
+  assert.deepEqual(diretivas.get("media-src"), ["'self'", "data:"]);
+  assert.deepEqual(diretivas.get("connect-src"), ["'self'", "ipc:", "http://ipc.localhost"]);
+});
+
 async function estabilizar() {
   for (let i = 0; i < 5; i++) await new Promise(setImmediate);
 }
 
 function criarAplicativo(armazenamento = new Map()) {
   const elementos = new Map(), listeners = new Map(), eventos = [], comandos = [], temporizadores = new Map();
-  const falhas = new Map(), avisos = [];
+  const falhas = new Map(), avisos = [], respostas = new Map();
+  let audio = null;
+  class AudioFalso {
+    constructor() { audio = this; this.paused = true; }
+    async play() { if (falhas.get("play")) throw new Error("autoplay bloqueado"); this.paused = false; }
+    pause() { this.paused = true; }
+  }
   let agora = 0, identificador = 0, salva = null;
   let geometria = { x: 250, y: 125, w: 650, h: 650, scaleFactor: 1.25 };
   class Elemento {
@@ -64,6 +80,20 @@ function criarAplicativo(armazenamento = new Map()) {
       if (nome === "modo_atual") return true;
       if (nome === "preferencias_janela") return {};
       if (nome === "get_api") return "";
+      if (nome === "post_bytes") {
+        const dados = respostas.get("/api/audio") || { transcricao: "" };
+        await emitir("jarvis:estado", { estado: "texto", transcricao: dados.transcricao });
+        return JSON.stringify(dados);
+      }
+      if (nome === "post_api") {
+        const corpo = JSON.parse(argumentos.corpo);
+        if (argumentos.caminho === "/api/estado") await emitir("jarvis:estado", corpo);
+        if (argumentos.caminho === "/api/falar") {
+          await emitir("jarvis:estado", { estado: "falando" });
+          return JSON.stringify({ url: "data:audio/mpeg;base64,bXAz" });
+        }
+        return JSON.stringify(respostas.get(argumentos.caminho) || {});
+      }
       if (nome === "definir_modo_passivo") await emitir("jarvis:modo", argumentos.passivo);
       if (nome === "definir_chat_tela_cheia") {
         if (argumentos.aberto) {
@@ -77,7 +107,8 @@ function criarAplicativo(armazenamento = new Map()) {
       }
       return "{}";
     } } };
-  const contexto = { console: { ...console, warn: (...v) => avisos.push(v) }, ResizeObserver: class { observe() {} },
+  const contexto = { Audio: AudioFalso, Blob, navigator: {}, performance: { now: () => agora },
+    console: { ...console, warn: (...v) => avisos.push(v) }, ResizeObserver: class { observe() {} },
     setTimeout(callback, ms) { const id = ++identificador; temporizadores.set(id, { quando: agora + ms, callback }); return id; },
     clearTimeout(id) { temporizadores.delete(id); },
     setInterval(callback, ms) { const id = ++identificador; temporizadores.set(id, { quando: agora + ms, callback, intervalo: ms }); return id; },
@@ -85,14 +116,42 @@ function criarAplicativo(armazenamento = new Map()) {
     document: { getElementById: elemento, createElement: () => new Elemento(), body: elemento("body") },
     window: { __TAURI__: tauri, matchMedia: () => ({ matches: false }), addEventListener() {} },
     localStorage: { getItem: (k) => armazenamento.get(k) || null, setItem: (k, v) => armazenamento.set(k, v) } };
+  vm.runInNewContext(readFileSync(join(__dirname, "../ui/voz-nucleo.js"), "utf8"), contexto);
   const fonte = readFileSync(join(__dirname, "../ui/app.js"), "utf8");
   const marcador = "  /* ---------- estado inicial ---------- */";
   assert.ok(fonte.includes(marcador));
   vm.runInNewContext(fonte.replace(marcador, `
-    globalThis.aplicativo = { abrirChat, fecharChat, adicionarMensagem, enviarAudio, chamar,
-      estado() { return { chatAberto, janelaExpandida, geometriaPrincipal, permissaoId }; } };
+    globalThis.aplicativo = { abrirChat, fecharChat, adicionarMensagem, enviarAudio, chamar, podeEscutarVoz, medirFala,
+      iniciarMicrofone, amostrarVoz,
+      estado() { return { chatAberto, janelaExpandida, geometriaPrincipal, permissaoId, modoVoz, audioTocando }; } };
     ${marcador}`), contexto, { filename: "app.js" });
-  return { aplicativo: contexto.aplicativo, elementos, eventos, comandos, emitir, armazenamento, falhas, avisos,
+  return { aplicativo: contexto.aplicativo, elementos, eventos, comandos, emitir, armazenamento, falhas, avisos, respostas,
+    definirContextoAudio(Contexto) { contexto.window.AudioContext = Contexto; },
+    async ativarMicrofone() {
+      const mic = { pedidos: 0, rms: 0, gravadores: [], track: { enabled: true, stop() { this.parado = true; } } };
+      contexto.navigator.mediaDevices = { async getUserMedia() {
+        mic.pedidos++;
+        return { getAudioTracks: () => [mic.track], getTracks: () => [mic.track] };
+      } };
+      contexto.window.AudioContext = class {
+        constructor() { this.state = "running"; }
+        async resume() {}
+        createAnalyser() { return { getFloatTimeDomainData(dados) { dados.fill(mic.rms); } }; }
+        createMediaStreamSource() { return { connect() {} }; }
+      };
+      contexto.MediaRecorder = contexto.window.MediaRecorder = class {
+        constructor() { this.state = "inactive"; this.mimeType = "audio/webm"; mic.gravadores.push(this); }
+        start() { this.state = "recording"; }
+        stop() {
+          this.state = "inactive";
+          this.ondataavailable({ data: new Blob(["audio"], { type: this.mimeType }) });
+          this.onstop();
+        }
+      };
+      await contexto.aplicativo.iniciarMicrofone();
+      return mic;
+    },
+    async terminarFala() { audio.paused = true; audio.onended(); await estabilizar(); },
     async avancar(ms) {
       agora += ms;
       for (const [id, t] of [...temporizadores]) {
@@ -280,4 +339,181 @@ test("batimento periódico prova de vida para a vigilância nativa do Rust", asy
   await app.avancar(9000);
   const novo = app.comandos.filter((c) => c.nome === "batimento").length;
   assert.ok(novo > total, "batimento se repete enquanto a interface vive");
+});
+
+const gravacao = { arrayBuffer: async () => new ArrayBuffer(1), type: "audio/webm" };
+const mensagensEnviadas = (app) => app.comandos.filter((c) => c.nome === "post_api"
+  && c.argumentos.caminho === "/api/mensagem").map((c) => JSON.parse(c.argumentos.corpo));
+
+test("SSE anterior ou posterior ao áudio não duplica a mensagem manual", async () => {
+  const app = criarAplicativo();
+  app.respostas.set("/api/audio", { transcricao: "bom dia" });
+  await app.aplicativo.enviarAudio(gravacao);
+  await app.emitir("jarvis:estado", { estado: "texto", transcricao: "bom dia" });
+  assert.equal(app.elementos.get("chat").children.length, 1);
+  assert.equal(mensagensEnviadas(app).length, 1);
+});
+
+test("ambiente e silêncio não acordam nem entram no histórico", async () => {
+  const app = criarAplicativo();
+  for (const transcricao of ["a televisão está ligada", "", "   "]) {
+    app.respostas.set("/api/audio", { transcricao });
+    await app.aplicativo.enviarAudio(gravacao, true);
+  }
+  assert.equal(app.aplicativo.estado().modoVoz, "dormindo");
+  assert.equal(mensagensEnviadas(app).length, 0);
+  assert.equal(app.elementos.get("chat").children.length, 0);
+  assert.equal(app.aplicativo.podeEscutarVoz(), true);
+});
+
+test("wake, confirmação e comando: áudio pausa escuta e resposta não abre chat", async () => {
+  const app = criarAplicativo();
+  app.respostas.set("/api/audio", { transcricao: "Jarvis" });
+  const acordar = app.aplicativo.enviarAudio(gravacao, true);
+  await estabilizar();
+  assert.equal(app.aplicativo.estado().audioTocando, true);
+  assert.equal(app.aplicativo.podeEscutarVoz(), false);
+  await app.terminarFala();
+  await acordar;
+  assert.equal(app.aplicativo.estado().modoVoz, "confirmando");
+  app.respostas.set("/api/audio", { transcricao: "sim, pode falar" });
+  const confirmar = app.aplicativo.enviarAudio(gravacao, true);
+  await estabilizar();
+  await app.terminarFala();
+  await confirmar;
+  assert.equal(app.aplicativo.estado().modoVoz, "escutando");
+  app.respostas.set("/api/audio", { transcricao: "que horas são?" });
+  await app.aplicativo.enviarAudio(gravacao, true);
+  assert.deepEqual(mensagensEnviadas(app), [{ texto: "que horas são?", origem: "voz" }]);
+  await app.emitir("jarvis:estado", { estado: "texto", resposta: "São dez horas, senhor." });
+  await estabilizar();
+  assert.equal(app.aplicativo.estado().chatAberto, false);
+  assert.match(app.elementos.get("legenda-voz").textContent, /São dez horas/);
+  assert.equal(app.elementos.get("chat").children.length, 2);
+  await app.terminarFala();
+  assert.equal(app.aplicativo.podeEscutarVoz(), true);
+});
+
+test("wake com comando dispensa confirmação; chat aberto bloqueia voz", async () => {
+  const app = criarAplicativo();
+  app.respostas.set("/api/audio", { transcricao: "Jarvis, que horas são?" });
+  await app.aplicativo.enviarAudio(gravacao, true);
+  assert.deepEqual(mensagensEnviadas(app), [{ texto: "que horas são", origem: "voz" }]);
+  await app.emitir("jarvis:estado", { estado: "texto", resposta: "Dez horas, senhor." });
+  await estabilizar();
+  await app.terminarFala();
+  await app.aplicativo.abrirChat();
+  assert.equal(app.aplicativo.podeEscutarVoz(), false);
+  await app.aplicativo.enviarAudio(gravacao, true);
+  assert.equal(mensagensEnviadas(app).length, 1);
+});
+
+test("timeout começa depois do TTS; autoplay bloqueado não prende a escuta", async () => {
+  const app = criarAplicativo();
+  app.respostas.set("/api/audio", { transcricao: "Jarvis" });
+  const acordar = app.aplicativo.enviarAudio(gravacao, true);
+  await estabilizar();
+  await app.avancar(12000);
+  await app.terminarFala();
+  await acordar;
+  assert.equal(app.aplicativo.estado().modoVoz, "confirmando");
+  await app.avancar(10000);
+  assert.equal(app.aplicativo.estado().modoVoz, "dormindo");
+  app.falhas.set("play", 1);
+  await app.aplicativo.enviarAudio(gravacao, true);
+  assert.equal(app.aplicativo.estado().audioTocando, false);
+  assert.equal(app.aplicativo.podeEscutarVoz(), true);
+});
+
+test("TTS mede áudio a 20 Hz, reutiliza MediaElementSource e zera ao terminar", async () => {
+  const app = criarAplicativo();
+  let fontes = 0, valor = 0;
+  app.definirContextoAudio(class {
+    constructor() { this.state = "running"; this.destination = {}; }
+    createAnalyser() { return { frequencyBinCount: 128, connect() {},
+      getByteFrequencyData(dados) { dados.fill(valor); } }; }
+    createMediaElementSource() { fontes++; return { connect() {} }; }
+  });
+  app.respostas.set("/api/audio", { transcricao: "Jarvis" });
+  const acordar = app.aplicativo.enviarAudio(gravacao, true);
+  await estabilizar();
+  valor = 90;
+  await app.avancar(50);
+  const evento = () => app.eventos.filter((e) => e.nome === "jarvis:fala").at(-1);
+  assert.equal(evento().alvo, "onda");
+  assert.equal(evento().payload.nivel, 1);
+  valor = 0;
+  await app.avancar(50);
+  assert.equal(evento().payload.nivel, 0);
+  await app.terminarFala();
+  await acordar;
+  app.respostas.set("/api/audio", { transcricao: "sim" });
+  const confirmar = app.aplicativo.enviarAudio(gravacao, true);
+  await estabilizar();
+  assert.equal(fontes, 1);
+  await app.terminarFala();
+  await confirmar;
+  assert.equal(evento().payload.nivel, 0);
+});
+
+test("VAD exige dois quadros, fecha após 1,2 s e descarta captura ao abrir chat", async () => {
+  const app = criarAplicativo(), mic = await app.ativarMicrofone();
+  app.respostas.set("/api/audio", { transcricao: "fala ambiente" });
+  mic.rms = 0.02;
+  app.aplicativo.amostrarVoz(0);
+  assert.equal(mic.gravadores.length, 0);
+  app.aplicativo.amostrarVoz(30);
+  assert.equal(mic.gravadores.length, 1);
+  mic.rms = 0;
+  app.aplicativo.amostrarVoz(60);
+  app.aplicativo.amostrarVoz(1259);
+  assert.equal(mic.gravadores[0].state, "recording");
+  app.aplicativo.amostrarVoz(1260);
+  await estabilizar();
+  assert.equal(mic.gravadores[0].state, "inactive");
+  assert.equal(app.comandos.filter((c) => c.nome === "post_bytes").length, 1);
+  mic.rms = 0.02;
+  app.aplicativo.amostrarVoz(1300);
+  app.aplicativo.amostrarVoz(1330);
+  await app.aplicativo.abrirChat();
+  app.aplicativo.amostrarVoz(1360);
+  await estabilizar();
+  assert.equal(mic.track.enabled, false);
+  assert.equal(app.comandos.filter((c) => c.nome === "post_bytes").length, 1);
+});
+
+test("microfone manual reutiliza o stream contínuo sem encerrá-lo", async () => {
+  const app = criarAplicativo(), mic = await app.ativarMicrofone();
+  await app.aplicativo.abrirChat();
+  await app.elementos.get("btn-mic").ouvintes.get("pointerdown")();
+  app.aplicativo.amostrarVoz(30);
+  assert.equal(mic.track.enabled, true);
+  assert.equal(mic.pedidos, 1);
+  mic.gravadores.at(-1).stop();
+  await estabilizar();
+  assert.notEqual(mic.track.parado, true);
+});
+
+for (const controle of ["btn-interromper", "btn-nova-sessao"]) {
+  test(`${controle} libera um turno pendente; resposta digitada não chama TTS`, async () => {
+    const app = criarAplicativo();
+    app.respostas.set("/api/audio", { transcricao: "Jarvis, diga a hora" });
+    await app.aplicativo.enviarAudio(gravacao, true);
+    await app.elementos.get(controle).ouvintes.get("click")();
+    app.elementos.get("texto").value = "mensagem digitada";
+    await app.elementos.get("btn-enviar").ouvintes.get("click")();
+    assert.equal(mensagensEnviadas(app).length, 2);
+    await app.emitir("jarvis:estado", { estado: "texto", resposta: "Resposta escrita." });
+    await estabilizar();
+    assert.equal(app.comandos.filter((c) => c.nome === "post_api" && c.argumentos.caminho === "/api/falar").length, 0);
+  });
+}
+
+test("resposta vazia encerra turno e não deixa a escuta presa em texto", async () => {
+  const app = criarAplicativo();
+  app.respostas.set("/api/audio", { transcricao: "Jarvis, diga a hora" });
+  await app.aplicativo.enviarAudio(gravacao, true);
+  await app.emitir("jarvis:estado", { estado: "texto", resposta: "" });
+  await estabilizar();
+  assert.equal(app.aplicativo.podeEscutarVoz(), true);
 });

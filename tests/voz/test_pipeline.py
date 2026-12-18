@@ -1,5 +1,8 @@
 """Testes de pipeline.py e das rotas de áudio — Task 4."""
 import unittest
+import io
+import wave
+from types import SimpleNamespace
 import json
 import socket
 import sys
@@ -27,15 +30,36 @@ def porta_livre():
 
 class TestAdaptadoresNaoInstalados(unittest.TestCase):
     def test_stt_transcrever_nao_instalado(self):
-        with self.assertRaises(NaoInstalado) as contexto:
-            pipeline.stt_transcrever("qualquer.wav")
+        with mock.patch.object(pipeline, "_modelo_whisper", side_effect=RuntimeError("motor falhou")), \
+             self.assertRaises(NaoInstalado) as contexto:
+            pipeline.stt_transcrever(b"wav")
         self.assertEqual(contexto.exception.mecanismo, "STT")
-        self.assertIn("aguardando aprovação", str(contexto.exception))
+        self.assertTrue(str(contexto.exception).startswith("STT indisponível"))
 
     def test_tts_sintetizar_nao_instalado(self):
-        with self.assertRaises(NaoInstalado) as contexto:
+        with mock.patch.dict(sys.modules, {"edge_tts": SimpleNamespace(
+                Communicate=mock.Mock(side_effect=RuntimeError("motor falhou")))}), \
+             self.assertRaises(NaoInstalado) as contexto:
             pipeline.tts_sintetizar("olá")
         self.assertEqual(contexto.exception.mecanismo, "TTS")
+        self.assertTrue(str(contexto.exception).startswith("TTS indisponível"))
+
+    def test_stt_decodifica_wav_e_usa_opcoes_rapidas(self):
+        arquivo = io.BytesIO()
+        with wave.open(arquivo, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(b"\x00\x00\x00\x40")
+        modelo = mock.Mock()
+        modelo.transcribe.return_value = (iter([SimpleNamespace(text=" Olá, senhor. ")]), None)
+        with mock.patch.object(pipeline, "_modelo_whisper", return_value=modelo), \
+             mock.patch.object(pipeline, "_config", return_value={"stt_idioma": "pt"}):
+            self.assertEqual(pipeline.stt_transcrever(arquivo.getvalue()), "Olá, senhor.")
+        args, kwargs = modelo.transcribe.call_args
+        self.assertEqual(list(args[0]), [0.0, 0.5])
+        self.assertEqual(kwargs, {"language": "pt", "beam_size": 1,
+                                 "condition_on_previous_text": False, "vad_filter": True})
 
 
 class TestConverter(unittest.TestCase):
@@ -101,11 +125,20 @@ class RotasBase(unittest.TestCase):
 class TestRotaAudio(RotasBase):
     def test_stt_nao_instalado_vira_503(self):
         with mock.patch("backend.servidor.converter_webm_wav",
-                        return_value=b"RIFFfalso"):
+                        return_value=b"RIFFfalso"), \
+             mock.patch("backend.servidor.stt_transcrever", side_effect=NaoInstalado("STT", "motor falhou")):
             status, dados = self._post_bruto("/api/audio", b"audiofalso")
         self.assertEqual(status, 503)
         self.assertIn("STT", dados["erro"])
-        self.assertIn("aguardando aprovação", dados["erro"])
+        self.assertTrue(dados["erro"].startswith("STT indisponível"))
+
+    def test_transcricao_publicada_e_devolvida(self):
+        fila = self.servidor.bus.inscrever()
+        with mock.patch("backend.servidor.converter_webm_wav", return_value=b"wav"), \
+             mock.patch("backend.servidor.stt_transcrever", return_value="Jarvis"):
+            status, dados = self._post_bruto("/api/audio", b"audio")
+        self.assertEqual((status, dados), (200, {"transcricao": "Jarvis"}))
+        self.assertEqual(fila.get(timeout=1)["dados"], {"estado": "texto", "transcricao": "Jarvis"})
 
     def test_upload_grande_rejeitado_antes_do_disco(self):
         self.servidor.limite_upload = 10
@@ -119,9 +152,17 @@ class TestRotaAudio(RotasBase):
 
 class TestRotaFalar(RotasBase):
     def test_tts_nao_instalado_vira_503(self):
-        status, dados = self._post_json("/api/falar", {"texto": "olá"})
+        with mock.patch("backend.servidor.tts_sintetizar", side_effect=NaoInstalado("TTS", "motor falhou")):
+            status, dados = self._post_json("/api/falar", {"texto": "olá"})
         self.assertEqual(status, 503)
-        self.assertIn("TTS", dados["erro"])
+        self.assertTrue(dados["erro"].startswith("TTS indisponível"))
+
+    def test_tts_devolve_data_uri_e_estado_falando(self):
+        with mock.patch("backend.servidor.tts_sintetizar", return_value=b"mp3"):
+            status, dados = self._post_json("/api/falar", {"texto": "Olá, senhor."})
+        self.assertEqual(status, 200)
+        self.assertEqual(dados["url"], "data:audio/mpeg;base64,bXAz")
+        self.assertEqual(self.servidor.estado_atual(), "falando")
 
 
 if __name__ == "__main__":

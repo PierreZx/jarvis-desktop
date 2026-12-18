@@ -19,7 +19,10 @@ class GerenciadorBase(unittest.TestCase):
 
 class TestReaproveitar(GerenciadorBase):
     def test_reaproveita_servidor_existente_sem_novo_processo(self):
-        from .test_opencode import ServidorFalsoOpencode, rotas_basicas
+        if __package__:
+            from .test_opencode import ServidorFalsoOpencode, rotas_basicas
+        else:  # unittest discover -s tests/voz carrega os módulos sem pacote
+            from test_opencode import ServidorFalsoOpencode, rotas_basicas
         falso = ServidorFalsoOpencode(rotas=rotas_basicas())
         try:
             self.g = GerenciadorOpenCode(PASTA_TESTES, porta=falso.porta)

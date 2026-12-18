@@ -1,43 +1,20 @@
 # Última sessão — resumo
 
-Data: 2026-11-14 · Jarvis Desktop — bugfix concluído + PUBLICAÇÃO NO GITHUB + instaladores
+Data: 2026-12-17 (sessão 3) — Curta 3D "Como era o mundo quando o Vasco ganhou seu último título" (estilo Zack D. Films).
 
-- PUBLICAÇÃO OK: repositório PRIVADO github.com/PierreZx/jarvis-desktop,
-  branch main, commit ed0770b (83 arquivos). Auth via gh CLI (winget,
-  navegador, conta PierreZx). .gitignore exclui node_modules, target,
-  _backup-*, .cache, .env, .opencode/node_modules, __pycache__. Auditoria
-  de segredos: limpa (voz/config.json só portas/ffmpeg).
-
-- Bugfix anterior (concluído e validado no smoke real):
-- Incidente: app congelou com janela transparente invisível interativa sobre o
-  desktop. CAUSA RAIZ: chat fullscreen deixava a janela principal transparente,
-  always-on-top e interativa; com o WebView2 congelado, o timer de inatividade
-  em JS (20 s → passivo) morria junto e nada no Rust recuperava o desktop.
-- Correções (main.rs): chat fullscreen NÃO é mais always-on-top (principal e
-  onda descem de nível; voltam ao fechar via fechar_chat_interno, que também
-  substituiu a restauração recursiva); definir_modo_passivo recusa interativo
-  com janela oculta; ocultar_janela força passivo antes do hide; guardiã de
-  tela cheia reafirma o clique-através da onda a cada 1 s; atualizar VisibilidadeOnda respeita Silencio (emergência).
-- Emergência: Ctrl+Alt+Shift+J em Win32 puro (thread própria, RegisterHotKey +
-  GetMessageW; 1 toque oculta tudo via ShowWindowAsync/EnumWindows; toque duplo
-  ≤2 s encerra o processo; falha de ocultação → TerminateProcess). Bandeja:
-  item "Emergência: Ocultar tudo", "Sair" com força-tarefa de 2 s; WM_CLOSE
-  (Alt+F4/finalizar) agora OCULTA para a bandeja, não encerra.
-- Vigia: JS envia "batimento" (app.js, 3 s); 2 verificações seguidas ~2 min
-  sem batimento com janela interativa → Rust força passivo (+ fecha chat).
-- Testes: cargo test 15/15 (inclui janela real Win32 criada/ocultada); node
-  chat 10/10 e visual 11/11; build release OK; smoke test real: 2 janelas
-  visíveis → WM_CLOSE → 0 visíveis, app vivo na bandeja; backend 8787
-  indisponível tolerado.
-- Docs: desktop/docs/RECUPERACAO-EMERGENCIA.md (uso, curl de permissão para
-  OpenCode, diagnóstico). Backup: desktop/_backup-bugfix-1411 (pré-correção).
-- Instaladores prontos e testados na raiz: INSTALAR-JARVIS.cmd (checa/instala
-  Git, Python, Node, Rust, BuildTools, WebView2, FFmpeg, gh via winget com
-  confirmacao, depois npm install + cargo build) e INICIAR-JARVIS.cmd (sobe
-  backend 8787 sem duplicar, abre jarvis-desktop.exe sem duplicar). Batch+
-  PowerShell num unico arquivo (polyglot <# : / #>), ASCII/CRLF, caminhos com
-  espacos tratados. Validados na maquina real.
-- PENDENTE validação pelo usuário no desktop real: cliques no Chrome após
-  ocultar, Ctrl+Alt+J, toque duplo de emergência, bandeja > Sair, chat
-  fullscreen visual. Instância final rodando como PID 8124.
-- Desenvolvimento visual (olho/shaders) continua PAUSADO até validação.
+- Projeto: `Estúdio de vídeo com IA/projetos/vasco-carioca-2016/` — engine da skill `zach-d-films` (three.js,
+  canvas 720x1280), `src/shots.js` (12 shots), `src/props2.js` (troféu, bola, celular, calendário, argolas,
+  globo, ovo, vitrine, tufo), outfit `fan` em `src/human.js` (camisa branca + cruz de malta).
+- Entrega: `Estúdio de vídeo com IA/exportação/vasco-carioca-2016/vasco-carioca-2016.mp4`
+  (1080x1920, 30 fps, 36,0 s, 30,2 MB, -15,0 LUFS, TP -1,5 dB); textos em `...-publicacao.txt`;
+  roteiro/fatos em `roteiros/vasco-carioca-2016.md`.
+- Narração: voz fixa do estúdio (Gemini TTS `pt-br-storyteller-10`) via `gerar_narracao.py` → 28,8 s;
+  encaixada na linha do tempo pelos trechos de fala (`audio/vo-final.wav`, 36 s). A provisória foi
+  edge-tts `pt-BR-AntonioNeural` (35,1 s) — só para derivar palavras/tempos (`nar.py`, `captions_gen.py`).
+- Chave `GEMINI_API_KEY` agora fixada na variável de ambiente do usuário (pedido do usuário; nunca em arquivo).
+- Render: `$env:GL=swiftshader; node render.mjs video silent.mp4 30` (~42 min, ~2,2 s/frame; log só no fim) →
+  mux ffmpeg scale 1080:1920, crf17, loudnorm I=-14, aac 192k, `-shortest`.
+- Lições: `Select-Object -Last` no comando em background esconde o progresso (log só aparece no fim);
+  FADES = dip [a,b,c,d], fade final precisa de c=d=duração; ikArm não alcança alvo acima de ~0,5 m do ombro;
+  câmera `fov 34` a 3 m mostra ~1,8 m de altura — deixa ~0,5 m livre para a legenda.
+- Pendente: usuário assistir; próximo tema a definir.

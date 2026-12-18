@@ -5,5 +5,9 @@
   "modelo": {"providerID": "opencode", "modelID": "glm-5.3-flash-free"},
   "agente": "jarvis",
   "ffmpeg": "C:\\ffmpeg\\bin\\ffmpeg.exe",
-  "limite_upload_bytes": 26214400
+  "limite_upload_bytes": 26214400,
+  "tts_voz": "pt-BR-AntonioNeural",
+  "tts_taxa": "-5%",
+  "stt_modelo": "base",
+  "stt_idioma": "pt"
 }

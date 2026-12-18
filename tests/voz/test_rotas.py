@@ -88,6 +88,12 @@ class RotasBase(unittest.TestCase):
 
 
 class TestMensagem(RotasBase):
+    def test_mensagem_de_voz_recebe_prefixo_falavel(self):
+        status, _ = self._post("/api/mensagem", {"texto": "que horas são?", "origem": "voz"})
+        self.assertEqual(status, 200)
+        enviado = [c[2] for c in self.cliente.chamadas if c[0] == "enviar"][0]
+        self.assertEqual(enviado, "[Mensagem dita por voz — responda em 1 a 3 frases de prosa falável, sem listas nem markdown] que horas são?")
+
     def test_ciclo_completo_publica_estados(self):
         eventos, _ = self._estados_publicados()
         status, dados = self._post("/api/mensagem", {"texto": "Bom dia"})

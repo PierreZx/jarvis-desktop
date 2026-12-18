@@ -4,6 +4,7 @@ Escuta somente em 127.0.0.1. Serve a página em voz/interface/ e expõe a API
 usada pela página. Nenhuma credencial chega à página.
 """
 
+import base64
 import json
 import subprocess
 import threading
@@ -205,7 +206,7 @@ class Manipulador(BaseHTTPRequestHandler):
         conteudo = self.rfile.read(comprimento) if comprimento else b""
         try:
             wav = converter_webm_wav(conteudo)
-            texto = stt_transcrever("em_memoria.wav")
+            texto = stt_transcrever(wav)
         except NaoInstalado as instalacao:
             servidor.definir_estado("erro", {"etapa": instalacao.mecanismo.lower()})
             self._json(503, {"erro": str(instalacao)})
@@ -226,14 +227,15 @@ class Manipulador(BaseHTTPRequestHandler):
             self._json(400, {"erro": "texto vazio"})
             return
         try:
-            tts_sintetizar(texto)
+            mp3 = tts_sintetizar(texto)
         except NaoInstalado as instalacao:
             # silencioso: a interface não vira "erro" só porque o TTS ainda
-            # não foi aprovado; a resposta escrita continua válida
+            # não está disponível (ex.: sem internet); a resposta escrita segue válida
             self._json(503, {"erro": str(instalacao)})
             return
+        url = "data:audio/mpeg;base64," + base64.b64encode(mp3).decode("ascii")
         self.server.definir_estado("falando")
-        self._json(200, {"ok": True})
+        self._json(200, {"ok": True, "url": url})
 
     def _rota_mensagem(self, corpo):
         servidor = self.server
@@ -250,7 +252,13 @@ class Manipulador(BaseHTTPRequestHandler):
             if not servidor.sessao_id:
                 servidor.sessao_id = cliente.criar_sessao()
                 servidor.iniciar_ouvinte()
-            resposta = cliente.enviar_mensagem(servidor.sessao_id, texto)
+            texto_enviado = texto
+            if corpo.get("origem") == "voz":
+                texto_enviado = (
+                    "[Mensagem dita por voz — responda em 1 a 3 frases de prosa falável, "
+                    "sem listas nem markdown] " + texto
+                )
+            resposta = cliente.enviar_mensagem(servidor.sessao_id, texto_enviado)
         except ErroOpenCode as erro:
             self._erro_estado(erro.mensagem, erro.etapa, erro.status, 502)
             return
@@ -359,4 +367,3 @@ def main():
 if __name__ == "__main__":
     # Import relativo exige execução como módulo: py -m backend.servidor
     main()
-

@@ -4,9 +4,23 @@
 <meta charset="utf-8">
 <title>Jarvis</title>
 <link rel="stylesheet" href="estilos.css">
+<style>
+#legenda-voz { position: fixed; top: 67%; left: 8%; right: 8%; z-index: 4;
+  color: white; text-align: center; font-size: 14px; line-height: 1.4;
+  text-shadow: 0 1px 8px #00101c, 0 1px 3px #00101c; pointer-events: none;
+  opacity: 0; transition: opacity 220ms ease; max-height: 26%; overflow: auto; }
+body[data-chat="aberto"] #legenda-voz { display: none; }
+#indicador-voz { position: fixed; top: 10%; left: 50%; transform: translateX(-50%);
+  z-index: 4; color: #9fd8ff; font-size: 11px; letter-spacing: 3px;
+  text-transform: uppercase; text-shadow: 0 1px 6px #00101c; pointer-events: none;
+  opacity: 0; transition: opacity 150ms ease; }
+body[data-chat="aberto"] #indicador-voz { display: none; }
+</style>
 </head>
 <body data-estado="aguardando" data-modo="passivo">
   <div id="alvo-olho" aria-hidden="true"></div>
+  <div id="legenda-voz" role="status" hidden></div>
+  <div id="indicador-voz" role="status" hidden>ouvindo</div>
 
   <nav id="barra-controles" aria-label="Controles da janela Jarvis">
     <button id="btn-arrastar" type="button" title="Arrastar janela" aria-label="Arrastar janela">⠿</button>
@@ -83,6 +97,7 @@
 
   <div id="dica">Ctrl+Alt+J alterna interativo • Ctrl+Alt+Shift+J oculta tudo (emergência) • bandeja para sair</div>
 
+  <script src="voz-nucleo.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

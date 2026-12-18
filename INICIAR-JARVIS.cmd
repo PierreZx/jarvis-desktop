@@ -38,7 +38,9 @@ if (Teste-Backend) {
         $ok = $false
     } else {
         $voz = Join-Path $root 'voz'
-        $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','py -m backend.servidor' `
+        $pyVoz = Join-Path $root 'voz\.venv\Scripts\python.exe'
+        $cmdPy = if (Test-Path -LiteralPath $pyVoz) { "`"$pyVoz`" -m backend.servidor" } else { 'py -m backend.servidor' }
+        $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmdPy `
              -WindowStyle Hidden -WorkingDirectory $voz -PassThru
         $pronto = $false
         foreach ($i in 1..15) {

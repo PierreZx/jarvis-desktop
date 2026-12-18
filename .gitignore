@@ -26,13 +26,26 @@ desktop/ui/Thumbs.db
 __pycache__/
 *.pyc
 
-# OpenCode
+# OpenCode (package.json, package-lock.json e lib/*.ts são versionados:
+# o instalador roda `npm ci` em .opencode e as tools importam lib/)
 .opencode/node_modules/
-.opencode/package.json
-.opencode/package-lock.json
 .opencode/bun.lock
-.opencode/.gitignore
-.opencode/lib/
 
 # Estado de sessão gerado em runtime
 sessoes/quadros/
+
+# Pipeline de cortes (mídia e ambiente local)
+cortes/.venv/
+cortes/trabalho/
+cortes/saida/
+cortes/final_saida/
+cortes/entrada/
+cortes/demonstracao_ref/
+
+# Estúdio de vídeo: mídia pesada fica só local (renders, áudio, exportações)
+Estúdio de vídeo com IA/**/*.mp4
+Estúdio de vídeo com IA/**/*.wav
+Estúdio de vídeo com IA/**/*.mp3
+Estúdio de vídeo com IA/**/*.mov
+Estúdio de vídeo com IA/**/*.webm
+Estúdio de vídeo com IA/**/.hyperframes/

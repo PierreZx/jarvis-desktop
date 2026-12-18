@@ -1,0 +1,23 @@
+TÍTULO
+Como era o mundo quando o Vasco ganhou seu último título
+
+DESCRIÇÃO
+8 de maio de 2016: Vasco 1 x 1 Botafogo no Maracanã, e o 24º Carioca vai para a galeria. O último até hoje.
+Em 2016, Pokémon GO ainda não existia, TikTok era impossível, o celular era o iPhone 6S e o Brasil só pensava em Olimpíada no Rio. E o Vasco era campeão... jogando a Série B.
+Dez anos depois, o mundo mudou. O troféu continua sendo o último. E o Vasco... continua esperando o próximo.
+Animação 3D feita na base de código. #vasco #futebol #carioca2016 #zackdfilms #shorts
+
+TEXTO DO PRIMEIRO FRAME (CAPA)
+08 DE MAIO DE 2016
+
+COMENTÁRIO FIXADO
+24º Carioca, invicto, no Maracanã. E desde então... nada. Qual foi o próximo que você lembra? 😅
+
+TAGS
+Vasco, Campeonato Carioca 2016, Maracanã, Botafogo, Série B, nostalgia 2016, Pokémon GO, TikTok, iPhone 6S, Olimpíada Rio 2016, humor, 3D
+
+FICHA TÉCNICA
+- Roteiro, narração e animação: Estúdio Jarvis
+- Narrrador fixo do estúdio: Gemini TTS `gemini-3.8-flash-tts`, voz `pt-br-storyteller-10`
+- Animação 3D procedural em three.js (estilo Zack D. Films), 1080x1920, 30 fps, 36,0 s
+- Áudio: AAC 48 kHz mono, -15,0 LUFS (pico -1,5 dBFS)

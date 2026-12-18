@@ -11,8 +11,12 @@ const permissaoTitulo = $("permissao-titulo");
 const entrada = $("texto");
 const botaoMic = $("btn-mic");
 const audioTTS = $("tts");
+
+/* quando a fala termina, volta ao estado de espera */
+audioTTS.onended = () => { chamar("/api/estado", { estado: "aguardando" }); };
 let permissaoId = null;
 let ultimaFalaUsuario = null;
+let transcricaoEmCurso = false;
 
 /* ---------- estados (contrato com o futuro olho 3D) ---------- */
 function aplicarEstado(dados) {
@@ -36,7 +40,7 @@ function aplicarEstado(dados) {
     painelPermissao.hidden = true;
   }
 
-  if (dados.transcricao && estado === "texto") {
+  if (dados.transcricao && estado === "texto" && !transcricaoEmCurso) {
     if (ultimaFalaUsuario !== dados.transcricao) {
       adicionarMensagem("usuario", dados.transcricao);
       ultimaFalaUsuario = dados.transcricao;
@@ -109,19 +113,23 @@ window.addEventListener("pointerup", async () => {
 });
 
 async function enviarAudio(blob) {
-  const resposta = await fetch("/api/audio", {
-    method: "POST",
-    headers: { "Content-Type": blob.type || "audio/webm" },
-    body: blob,
-  });
-  const dados = await resposta.json().catch(() => ({}));
-  if (resposta.ok && dados.transcricao) {
-    entrada.value = dados.transcricao;
-    await enviarTexto();
-  } else {
-    erroTexto.textContent = dados.erro || "falha ao transcrever";
-    painelErro.hidden = false;
-  }
+  transcricaoEmCurso = true;
+  try {
+    const resposta = await fetch("/api/audio", {
+      method: "POST",
+      headers: { "Content-Type": blob.type || "audio/webm" },
+      body: blob,
+    });
+    const dados = await resposta.json().catch(() => ({}));
+    if (resposta.ok && dados.transcricao) {
+      ultimaFalaUsuario = dados.transcricao;
+      entrada.value = dados.transcricao;
+      await enviarTexto();
+    } else {
+      erroTexto.textContent = dados.erro || "falha ao transcrever";
+      painelErro.hidden = false;
+    }
+  } finally { transcricaoEmCurso = false; }
 }
 
 /* ---------- TTS (quando instalado; silencioso antes disso) ---------- */

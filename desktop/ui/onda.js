@@ -15,7 +15,7 @@
   const JANELA_FPS = 60;
   const FPS_REDUZIR = 45, SEGUNDOS_PARA_REDUZIR = 5;
   const FPS_AUMENTAR = 58, SEGUNDOS_PARA_AUMENTAR = 15;
-  const RITMO_FALA_HZ = 2.4;
+  const RITMO_FALA_HZ = 1.2;
   const FILAMENTOS = 96, FRACAO_IRIS = 0.30, DURACAO_MORPH = 0.7;
   const ALVOS = {
     aguardando: { agitacao: 1.00, velocidade: 1.00, brilho: 1.00, tom: 0, alpha: 1.00, pulso: 0, giro: 0.035, pulsoOlho: 0.12, ondul: 0.70, escala: 1.00, subir: 0.00, pupila: 0.36 },
@@ -77,7 +77,7 @@
 
   window.Onda = {
     definirEstado,
-    // gancho para intensidade de áudio TTS real no futuro.
+    // Intensidade do áudio TTS real, recebida da janela principal.
     // 0..1; null restaura a pulsação sintética de falando.
     definirEnergia(v) {
       if (v === null) energiaAlvo = null;
@@ -98,6 +98,7 @@
     const escutar = (nome, callback) => tauri.event.listen(nome, callback)
       .catch((erro) => console.warn("Onda: listener " + nome, erro));
     escutar("jarvis:estado", (e) => definirEstado(e.payload && e.payload.estado));
+    escutar("jarvis:fala", (e) => window.Onda.definirEnergia(e.payload && e.payload.nivel));
     const prontoChat = escutar("jarvis:chat", (e) => {
       if (!e.payload || typeof e.payload.aberto !== "boolean") return;
       chatAberto = e.payload.aberto;
@@ -163,7 +164,7 @@
       float b = x * 15.3 - d * 4.7 - u_fase * 0.19;
       float c = x * 30.1 + d * 6.0 + u_fase * 0.34;
       float amplitude = (0.009 + d * 0.006) * (0.35 + u_agitacao * 0.65);
-      amplitude *= 1.0 + u_pulso * 0.18;
+      amplitude *= 1.0 + u_pulso * 1.5;
       float onda = amplitude * (sin(a) + 0.45 * sin(b) + 0.20 * sin(c));
       float derivada = amplitude * (7.8 * cos(a) + 6.885 * cos(b) + 6.02 * cos(c));
       float crista = (1.0 - smoothstep(0.08, 0.65, abs(derivada)))
@@ -209,7 +210,7 @@
       vec2 destino = u_centro + vec2(cos(s * 91.0), sin(s * 91.0)) * (2.0 + r * 12.0);
       posicao = mix(posicao, destino, viagem * migrante);
 
-      float brilho = u_brilho * (1.0 + u_pulso * 0.70);
+      float brilho = u_brilho * (1.0 + u_pulso * 1.5);
       float distanciaAtiva = (x - (0.5 + 0.38 * sin(u_tempo * 0.24))) * 3.5;
       float ativa = exp(-distanciaAtiva * distanciaAtiva);
       vec3 azul = mix(vec3(0.0, 0.6863, 1.0), vec3(0.0, 0.8980, 1.0), d * 0.65 + crista * 0.35);
@@ -705,8 +706,8 @@
 
   function desenhar() {
     const batidaSintetica = 0.5 + 0.5 * Math.sin(tempo * Math.PI * 2 * RITMO_FALA_HZ);
-    const batidaFala = energiaAlvo === null ? batidaSintetica : energia;
-    const fala = atual.pulso * batidaFala;
+    const batidaFala = estadoBase === "falando" ? (energiaAlvo === null ? batidaSintetica : energia) : 0;
+    const fala = estadoBase === "falando" ? batidaFala : 0;
     const ambiente = 0.5 + 0.5 * Math.sin(tempo * 1.7);
     const pulsoOlho = atual.pulsoOlho * (ambiente * (1 - atual.pulso) + batidaFala * atual.pulso);
     // Interpola só a escala/centro; o relógio reversível do morph fica intacto.
@@ -725,7 +726,7 @@
     const escalaOlho = Math.max(0.001, Math.min(1, 0.92 * Math.min(
       gw / escalaJanela * 0.95 / (hReferencia * 3.2), gh / escalaJanela * 0.95 / (hReferencia * 2))));
     const raio = Math.max(1, hReferencia * escalaOlho * atual.escala
-      * (1 + pulsoOlho * (0.025 + 0.055 * atual.pulso)));
+      * (estadoBase === "falando" ? 1 + fala * 0.15 : 1 + pulsoOlho * 0.025));
     const meiaLargura = raio * 1.6;
     const formar = Math.max(0, Math.min(1, (abertura - 0.70) / 1.35));
     const revelar = formar * formar * (3 - 2 * formar);
@@ -821,7 +822,8 @@
     const dt = Math.min(ms / 1000, 0.1);
     const aproximacao = 1 - Math.exp(-3.1 * dt);
     for (const nome of parametros) atual[nome] += (alvo[nome] - atual[nome]) * aproximacao;
-    energia += ((energiaAlvo === null ? 0 : energiaAlvo) - energia) * (1 - Math.exp(-12 * dt));
+    const nivelFala = estadoBase === "falando" && energiaAlvo !== null ? energiaAlvo : 0;
+    energia += (nivelFala - energia) * (1 - Math.pow(0.85, dt * 60));
     tempo += dt;
     morph = Math.max(0, Math.min(1, morph + (chatAberto ? 1 : -1) * dt / DURACAO_MORPH));
     rotacao = (rotacao + dt * atual.giro) % (Math.PI * 2);

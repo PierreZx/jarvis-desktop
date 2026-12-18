@@ -49,6 +49,16 @@ if (!tauri) {
   const inv = tauri.core.invoke;
   const escutar = tauri.event.listen;
   const emitir = tauri.event.emit; // IPC Tauri: não faz fetch nem altera o CSP.
+  const audioTTS = new Audio();
+  let audioTocando = false, fimFala = Promise.resolve(), resolverFimFala = null;
+  let versaoFala = 0, turnoPorVoz = false, turnoEmCurso = false;
+  let transcricaoEmCurso = false, ultimaTranscricaoLocal = null;
+  let modoVoz = "dormindo", versaoVoz = 0, temporizadorVoz = null;
+  const TEMPO_CONFIRMACAO_MS = 10000, TEMPO_ESCUTA_MS = 15000;
+  let contextoFala = null, fonteFala = null, analisadorFala = null, frequenciasFala = null;
+  let analiseFalaTentada = false, falaPublicada = false, nivelFala = 0;
+  audioTTS.onended = terminarFala;
+  audioTTS.onerror = terminarFala;
   let versaoChat = 0, temporizadorPainel = null;
   let filaModo = Promise.resolve(), modoSolicitado = null;
   let filaJanela = Promise.resolve(), temporizadorGeometria = null;
@@ -128,6 +138,17 @@ if (!tauri) {
     // Captura compacta concluída antes de qualquer resize fullscreen, mesmo
     // quando uma permissão do backend abre o chat já nos primeiros instantes.
     chatAberto = aberto;
+    versaoVoz++; // Uma captura/transcrição antiga não atravessa abrir/fechar o chat.
+    if (aberto) {
+      definirModoVoz("dormindo");
+      cancelarUtterance();
+      if (audioTocando) {
+        versaoFala++;
+        audioTTS.pause();
+        terminarFala();
+      }
+      mostrarLegenda("");
+    }
     const versao = ++versaoChat;
     clearTimeout(temporizadorPainel);
     painelChat.inert = !aberto;
@@ -263,6 +284,10 @@ if (!tauri) {
   function aplicarEstado(dados) {
     dados = dados && typeof dados === "object" ? dados : {};
     const estado = (dados && dados.estado) || "aguardando";
+    // /api/audio publica ANTES de responder ao POST. Só o dono da captura
+    // decide se o texto é ambiente, wake word ou uma mensagem de verdade.
+    if (estado === "texto" && Object.hasOwn(dados, "transcricao")
+        && (transcricaoEmCurso || dados.transcricao === ultimaTranscricaoLocal)) return;
     // Erros de transporte de tarefas de fundo não são erros da resposta.
     if (estado === "erro" && falhaDeConexao(dados.mensagem || dados.erro || "")
         && /estado|health|audio|áudio|enviar-audio/i.test(dados.etapa || "")) {
@@ -276,6 +301,7 @@ if (!tauri) {
     atualizarDica();
 
     if (estado === "erro") {
+      turnoEmCurso = turnoPorVoz = false;
       erroTexto.textContent = dados.mensagem
         || "na etapa: " + (dados.etapa || "desconhecida")
         + (dados.status ? " (HTTP " + dados.status + ")" : "");
@@ -300,10 +326,19 @@ if (!tauri) {
       }
       entrada.value = "";
     }
-    if (dados.resposta && estado === "texto") {
+    if (typeof dados.resposta === "string" && estado === "texto") {
+      const porVoz = turnoPorVoz;
+      turnoPorVoz = turnoEmCurso = false;
       adicionarMensagem("jarvis", dados.resposta);
       ultimaFalaUsuario = null;
-      abrirChat();
+      if (porVoz) {
+        definirModoVoz("dormindo");
+        if (!chatAberto && dados.resposta) dizer(dados.resposta);
+        else voltarEspera();
+      } else {
+        abrirChat();
+        voltarEspera();
+      }
     }
 
     // O broadcast SSE já chega à onda. O estado inicial de health é publicado
@@ -437,21 +472,95 @@ if (!tauri) {
 
   async function enviarTexto() {
     const texto = entrada.value.trim();
-    if (!texto) return;
+    if (!texto || turnoEmCurso) return;
+    turnoPorVoz = false;
+    turnoEmCurso = true;
     adicionarMensagem("usuario", texto);
     entrada.value = "";
     try {
       await chamar("/api/mensagem", { texto });
-    } catch { /* o estado "erro" chega pelo fluxo de eventos */ }
+    } catch { turnoEmCurso = false; /* o estado "erro" chega pelo fluxo de eventos */ }
   }
 
   /* ---------- TTS (quando instalado; silencioso antes disso) ---------- */
   async function falar(texto) {
-    if (!texto) return;
+    if (!texto || chatAberto || audioTocando) return false;
+    const versao = ++versaoFala;
+    audioTocando = true; // Inclui síntese: não capturar durante o pedido de TTS.
+    cancelarUtterance();
+    fimFala = new Promise((resolver) => { resolverFimFala = resolver; });
     try {
-      await chamar("/api/falar", { texto });
-    } catch { /* 503 = TTS ainda não instalado, ignorado */ }
+      const dados = await chamar("/api/falar", { texto });
+      if (versao !== versaoFala || chatAberto) { await voltarEspera(); return false; }
+      if (!dados.url) { await terminarFala(); return false; }
+      audioTTS.src = dados.url;
+      await audioTTS.play();
+      await prepararAnaliseFala();
+      return true;
+    } catch (erro) {
+      console.warn("TTS: síntese indisponível ou reprodução bloqueada", erro);
+      if (versao === versaoFala) await terminarFala();
+      return false;
+    }
   }
+
+  async function voltarEspera() {
+    try { await chamar("/api/estado", { estado: "aguardando" }); } catch {}
+  }
+
+  async function terminarFala() {
+    const resolver = resolverFimFala;
+    resolverFimFala = null;
+    publicarNivelFala(0);
+    await voltarEspera();
+    audioTocando = false;
+    if (resolver) resolver();
+  }
+
+  async function prepararAnaliseFala() {
+    if (!analiseFalaTentada) {
+      analiseFalaTentada = true;
+      try {
+        contextoFala = new window.AudioContext();
+        analisadorFala = contextoFala.createAnalyser();
+        analisadorFala.fftSize = 256;
+        frequenciasFala = new Uint8Array(analisadorFala.frequencyBinCount);
+        fonteFala = contextoFala.createMediaElementSource(audioTTS);
+        fonteFala.connect(analisadorFala);
+        analisadorFala.connect(contextoFala.destination);
+      } catch (erro) {
+        analisadorFala = null;
+        if (fonteFala) fonteFala.connect(contextoFala.destination);
+        console.warn("Voz: medição indisponível; pulso de reserva", erro);
+      }
+    }
+    if (contextoFala && contextoFala.state === "suspended") {
+      try { await contextoFala.resume(); } catch (erro) { console.warn("Voz: contexto de áudio suspenso", erro); }
+    }
+  }
+
+  function publicarNivelFala(nivel) {
+    nivelFala = Math.max(0, Math.min(1, nivel));
+    falaPublicada = nivelFala > 0;
+    tauri.event.emitTo("onda", "jarvis:fala", { nivel: nivelFala }).catch(() => {});
+  }
+
+  function medirFala() {
+    if (audioTTS.paused && ultimoEstado !== "falando") {
+      if (falaPublicada) publicarNivelFala(0);
+      return;
+    }
+    let nivel;
+    if (analisadorFala && !audioTTS.paused && contextoFala.state === "running") {
+      analisadorFala.getByteFrequencyData(frequenciasFala);
+      nivel = Math.sqrt(frequenciasFala.reduce((s, v) => s + (v / 255) ** 2, 0)
+        / frequenciasFala.length) / 0.35;
+    } else {
+      nivel = 0.5 + 0.5 * Math.sin(performance.now() / 1000 * Math.PI * 2 * 1.2);
+    }
+    publicarNivelFala(nivel);
+  }
+  setInterval(medirFala, 50);
 
   /* ---------- microfone (pressionar para falar) ---------- */
   let gravador = null;
@@ -461,10 +570,14 @@ if (!tauri) {
   botaoMic.addEventListener("pointerdown", async () => {
     if (gravador) return;
     try {
-      fluxo = await navigator.mediaDevices.getUserMedia({ audio: true });
+      await iniciarMicrofone();
+      if (!fluxoVoz) throw new Error("microfone não autorizado");
+      fluxo = fluxoVoz;
+      cancelarUtterance();
+      fluxo.getAudioTracks().forEach((t) => { t.enabled = true; });
     } catch {
       erroTexto.textContent =
-        "microfone indisponível nesta casca (pendente de verificação no WebView2)";
+        "Microfone indisponível, senhor. Confira a permissão de acesso no Windows.";
       painelErro.hidden = false;
       abrirChat();
       return;
@@ -473,7 +586,6 @@ if (!tauri) {
     gravador = new MediaRecorder(fluxo);
     gravador.ondataavailable = (e) => pedacos.push(e.data);
     gravador.onstop = async () => {
-      fluxo.getTracks().forEach((t) => t.stop());
       const blob = new Blob(pedacos, { type: gravador.mimeType || "audio/webm" });
       gravador = null;
       await enviarAudio(blob);
@@ -483,11 +595,14 @@ if (!tauri) {
   });
 
   window.addEventListener("pointerup", async () => {
-    if (gravador && gravador.state === "recording") gravador.stop();
+    if (!gravador || gravador.state !== "recording") return;
+    gravador.stop();
     try { await chamar("/api/estado", { estado: "aguardando" }); } catch {}
   });
 
-  async function enviarAudio(blob) {
+  async function enviarAudio(blob, continua = false, versao = versaoVoz) {
+    if (transcricaoEmCurso || (continua && !podeEscutarVoz())) return;
+    transcricaoEmCurso = true;
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const resposta = await inv("post_bytes", {
@@ -496,7 +611,14 @@ if (!tauri) {
         tipo: blob.type || "audio/webm",
       });
       const dados = resposta ? JSON.parse(resposta) : {};
-      if (dados.transcricao) {
+      ultimaTranscricaoLocal = dados.transcricao || "";
+      transcricaoEmCurso = false;
+      if (continua) {
+        await voltarEspera(); // /api/audio deixa o backend em "texto", não escutável.
+        if (versao !== versaoVoz || chatAberto) return;
+        if (window.VozNucleo.normalizar(dados.transcricao)) await tratarFala(dados.transcricao);
+      } else if (dados.transcricao) {
+        ultimaFalaUsuario = dados.transcricao;
         entrada.value = dados.transcricao;
         await enviarTexto();
       } else {
@@ -506,18 +628,168 @@ if (!tauri) {
       }
     } catch (e) {
       if (falhaDeConexao(e)) { avisarBackend(); return; }
+      if (continua) { console.warn("Voz: transcrição indisponível", e); return; }
       erroTexto.textContent = "falha ao enviar a gravação: " + e;
       painelErro.hidden = false;
       abrirChat();
+    } finally { transcricaoEmCurso = false; }
+  }
+
+  /* ---------- voz mãos-livres ---------- */
+  let fluxoVoz = null, contextoVoz = null, analisadorVoz = null, amostrasVoz = null;
+  let capturaVoz = null, quadrosAltos = 0, inicioSilencio = null, inicioUtterance = 0;
+  let proximaTentativaVoz = 0, iniciandoMicrofone = null;
+
+  function mostrarLegenda(texto) {
+    const legenda = $("legenda-voz");
+    legenda.textContent = texto ? "Jarvis: " + texto : "";
+    legenda.hidden = !texto;
+    legenda.style.opacity = texto ? "1" : "0";
+  }
+
+  function mostrarIndicador(visivel) {
+    const indicador = $("indicador-voz");
+    indicador.hidden = !visivel;
+    indicador.style.opacity = visivel ? "1" : "0";
+  }
+
+  function definirModoVoz(modo) {
+    clearTimeout(temporizadorVoz);
+    modoVoz = modo;
+    if (modo === "dormindo") return;
+    temporizadorVoz = setTimeout(() => {
+      modoVoz = "dormindo";
+      mostrarLegenda("");
+    }, modo === "confirmando" ? TEMPO_CONFIRMACAO_MS : TEMPO_ESCUTA_MS);
+  }
+
+  async function dizer(texto) {
+    if (chatAberto) return;
+    mostrarLegenda(texto);
+    if (await falar(texto)) await fimFala;
+  }
+
+  async function tratarFala(texto) {
+    const intencao = window.VozNucleo.classificarIntencao(texto);
+    const versao = versaoVoz;
+    if (modoVoz === "dormindo") {
+      if (intencao.tipo === "wake") {
+        await dizer("Oi, senhor. É comigo?");
+        if (versao === versaoVoz && !chatAberto) definirModoVoz("confirmando");
+        return;
+      }
+      if (intencao.tipo !== "wake-comando") return;
+    } else if (modoVoz === "confirmando") {
+      if (intencao.tipo === "afirmativo" || intencao.tipo === "negativo") {
+        const sim = intencao.tipo === "afirmativo";
+        definirModoVoz("dormindo");
+        await dizer(sim ? "Estou escutando, senhor." : "Certo.");
+        if (sim && versao === versaoVoz && !chatAberto) definirModoVoz("escutando");
+        return;
+      }
+    }
+    const comando = intencao.tipo === "wake-comando" ? intencao.comando : texto.trim();
+    if (!comando || turnoEmCurso) return;
+    definirModoVoz("dormindo");
+    ultimaFalaUsuario = comando;
+    adicionarMensagem("usuario", comando);
+    turnoPorVoz = turnoEmCurso = true;
+    try { await chamar("/api/mensagem", { texto: comando, origem: "voz" }); }
+    catch (erro) {
+      turnoPorVoz = turnoEmCurso = false;
+      if (falhaDeConexao(erro)) avisarBackend();
     }
   }
+
+  function podeEscutarVoz() {
+    return !chatAberto && !audioTocando && !turnoEmCurso && !transcricaoEmCurso
+      && !gravador && ["aguardando", "ouvindo"].includes(ultimoEstado);
+  }
+
+  function cancelarUtterance() {
+    quadrosAltos = 0;
+    inicioSilencio = null;
+    mostrarIndicador(false);
+    if (!capturaVoz) return;
+    const captura = capturaVoz;
+    capturaVoz = null;
+    captura.descartar = true;
+    if (captura.gravador.state === "recording") captura.gravador.stop();
+  }
+
+  function amostrarVoz(agora) {
+    const pode = podeEscutarVoz();
+    // Pausa física do track, não só do envio: evita autoescuta durante TTS/chat.
+    if (fluxoVoz) fluxoVoz.getAudioTracks().forEach((t) => { t.enabled = !!gravador || pode; });
+    if (!pode || Date.now() < proximaTentativaVoz) { cancelarUtterance(); return; }
+    analisadorVoz.getFloatTimeDomainData(amostrasVoz);
+    const rms = Math.sqrt(amostrasVoz.reduce((s, v) => s + v * v, 0) / amostrasVoz.length);
+    quadrosAltos = rms > 0.012 ? quadrosAltos + 1 : 0;
+    if (!capturaVoz && quadrosAltos >= 2) {
+      mostrarIndicador(true);
+      const captura = { gravador: new MediaRecorder(fluxoVoz), pedacos: [], descartar: false, versao: versaoVoz };
+      capturaVoz = captura;
+      inicioUtterance = agora;
+      captura.gravador.ondataavailable = (e) => { if (e.data.size) captura.pedacos.push(e.data); };
+      captura.gravador.onstop = async () => {
+        if (captura.descartar || captura.versao !== versaoVoz || !podeEscutarVoz()) return;
+        const blob = new Blob(captura.pedacos, { type: captura.gravador.mimeType || "audio/webm" });
+        if (blob.size) await enviarAudio(blob, true, captura.versao);
+        // Sem reconexão frenética: só outra fala, após um respiro, tenta de novo.
+        if (backendIndisponivel) proximaTentativaVoz = Date.now() + 5000;
+      };
+      captura.gravador.start();
+    }
+    if (!capturaVoz) return;
+    if (rms < 0.008) inicioSilencio ??= agora;
+    else inicioSilencio = null;
+    // Teto de segurança evita gravação ilimitada em ruído contínuo.
+    if ((inicioSilencio !== null && agora - inicioSilencio >= 1200) || agora - inicioUtterance >= 30000) {
+      const captura = capturaVoz;
+      capturaVoz = null;
+      quadrosAltos = 0;
+      inicioSilencio = null;
+      mostrarIndicador(false);
+      captura.gravador.stop();
+    }
+  }
+
+  async function iniciarMicrofone() {
+    if (!navigator.mediaDevices || !window.AudioContext || !window.MediaRecorder) return;
+    if (iniciandoMicrofone) return iniciandoMicrofone;
+    iniciandoMicrofone = (async () => {
+      try {
+        fluxoVoz = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        contextoVoz = new window.AudioContext();
+        analisadorVoz = contextoVoz.createAnalyser();
+        analisadorVoz.fftSize = 512;
+        contextoVoz.createMediaStreamSource(fluxoVoz).connect(analisadorVoz);
+        amostrasVoz = new Float32Array(analisadorVoz.fftSize);
+        await contextoVoz.resume();
+        setInterval(() => amostrarVoz(performance.now()), 30);
+      } catch (erro) { console.warn("Voz: microfone indisponível, senhor", erro); }
+    })();
+    return iniciandoMicrofone;
+  }
+
+  // Um gesto também libera AudioContext em instalações com autoplay restrito.
+  // Se o microfone não começou (permissão sem gesto), o gesto tenta de novo.
+  window.addEventListener("pointerdown", () => {
+    if (contextoVoz && contextoVoz.state === "suspended") contextoVoz.resume().catch(() => {});
+    if (contextoFala && contextoFala.state === "suspended") contextoFala.resume().catch(() => {});
+    if (!fluxoVoz) iniciarMicrofone().catch(() => {});
+  });
 
   /* ---------- controles ---------- */
   $("btn-enviar").addEventListener("click", enviarTexto);
   entrada.addEventListener("keydown", (e) => { if (e.key === "Enter") enviarTexto(); });
 
   $("btn-interromper").addEventListener("click", async () => {
-    try { await chamar("/api/interromper"); } catch {}
+    try {
+      await chamar("/api/interromper");
+      turnoPorVoz = turnoEmCurso = false;
+      definirModoVoz("dormindo");
+    } catch {}
   });
 
   $("btn-nova-sessao").addEventListener("click", async () => {
@@ -528,6 +800,8 @@ if (!tauri) {
       $("aviso-historico").textContent = "Sessão criada só neste computador: não foi possível reiniciar o contexto do servidor.";
     }
     ultimaFalaUsuario = null;
+    turnoPorVoz = turnoEmCurso = false;
+    definirModoVoz("dormindo");
     criarConversa();
   });
 
@@ -596,4 +870,15 @@ if (!tauri) {
       tauri.event.emitTo("onda", "jarvis:estado", { estado: ultimoEstado }).catch(() => {});
     })
     .catch((erro) => { if (falhaDeConexao(erro)) avisarBackend(); });
+  iniciarMicrofone();
 }
+
+/* Teste manual (Hugo): sem chat, diga "Jarvis?", espere "É comigo?", diga
+ * "Sim", espere "Estou escutando, senhor." e pergunte "que horas são?".
+ * A resposta deve ser falada/legendada, sem abrir o chat nem se auto-ouvir.
+ * Confira olho/onda pulsando; "Jarvis, que horas são?" pula a confirmação.
+ * "Não" ou 10 s de silêncio cancelam; após "Sim", silêncio de 15 s cancela.
+ * Abra chat e digite: só texto, escuta pausada. Feche: voz volta.
+ * Sem backend: UI livre e aviso discreto. Autoplay negado: legenda, sem erro
+ * visível e sem prender a escuta. Ruído/fala sem nome não entram no histórico.
+ */

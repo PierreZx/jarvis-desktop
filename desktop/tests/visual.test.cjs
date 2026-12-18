@@ -59,6 +59,8 @@ function criarCena() {
         if (c.aberto !== undefined) chatAberto = c.aberto;
         if (c.morph !== undefined) morph = c.morph;
         if (c.abertura !== undefined) abertura = c.abertura;
+        if (c.estado) { definirEstado(c.estado); Object.assign(atual, alvo); }
+        if (c.energia !== undefined) { energiaAlvo = energia = c.energia; }
       },
       preparar(g) { gl = g; prepararGPU(); },
       criarParticulas, atualizarAlvosChat, desenhar, quadro,
@@ -69,6 +71,24 @@ function criarCena() {
   vm.runInNewContext(instrumentada, contexto, { filename: "onda.js" });
   return contexto.cena;
 }
+
+test("nível real amplia onda, brilho e olho; fora de falando não pulsa pela fala", () => {
+  const cena = criarCena(), gl = criarGL();
+  cena.configurar({ estado: "falando", energia: 0 });
+  cena.preparar(gl);
+  cena.desenhar();
+  const { gpu } = cena.estado();
+  const raio = gl.valores.get(gpu.uniforms.raio)[0];
+  const brilho = gl.valores.get(gpu.uniforms.brilhoOlho)[0];
+  cena.configurar({ energia: 1 });
+  cena.desenhar();
+  assert.ok(Math.abs(gl.valores.get(gpu.uniforms.raio)[0] / raio - 1.15) < 1e-10);
+  assert.ok(gl.valores.get(gpu.uniforms.brilhoOlho)[0] > brilho);
+  assert.equal(gl.valores.get(gpu.uniforms.pulso)[0], 1);
+  cena.configurar({ estado: "aguardando" });
+  cena.desenhar();
+  assert.equal(gl.valores.get(gpu.uniforms.pulso)[0], 0);
+});
 
 test("coordenadas a 125% preservam origem negativa e não usam DPR da qualidade", () => {
   const cena = criarCena();
